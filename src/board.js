@@ -1,12 +1,18 @@
 // The ledger: who you are, your best runs, and the shared leaderboard.
 //
-// Two back ends behind one small surface:
+// Three back ends behind one small surface:
 //  - hosted as a Claude artifact, the page is given `claude.use("user")` (the signed-in viewer) and `claude.use("db")`
 //    (a document store shared by everyone who opens the page). One document per player at scores/<their id>, which
 //    only that player (and the page's owner, for moderation) can write.
-//  - anywhere else (the GitHub build, a signed-out viewer) there is no account and no server: the best runs are kept
-//    in this browser's localStorage and the ledger shows those.
-// Scores are computed in the browser, so the board is for bragging between friends, not proof against a determined cheat.
+//  - hosted anywhere else with a Supabase project filled in (src/config.js), the board is public: each browser gets
+//    an anonymous account, and a run is opened, reported loop by loop and closed through database functions that
+//    check the figures against the game's rules and the server's clock (supabase/schema.sql).
+//  - with neither, there is no account and no server: the best runs are kept in this browser's localStorage.
+// Scores are computed in the browser. The Supabase board refuses anything the game could not have produced in the
+// time taken; it cannot tell a modified game from an honest one.
+
+import { supabaseUrl, supabaseKey } from './config.js';
+import { supabase } from './supabase.js';
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -22,6 +28,7 @@ const row = (id, d) => ({ id, score: int(d && d.score, 0, 99999999), wave: int(d
 const S = {
   mode: 'local',          // 'local' | 'pending' | 'shared'
   hosted: false,          // the page was given accounts and a store to ask for
+  sb: null, run: null,    // the Supabase client when the public board is on, and the run it is keeping book on
   db: null, user: null, id: null, name: '',
   rows: [], fresh: false,  // the shared top of the board, and whether the store has confirmed it
   mine: null, mineFresh: false,
@@ -43,7 +50,7 @@ function listInto(el, limit) {
   const rows = shared ? S.rows : S.runs;
   if (!rows.length) {
     const li = document.createElement('li'); li.className = 'lb-empty';
-    li.textContent = shared ? (S.fresh ? 'Nobody has posted a bounty yet. The first name on the ledger could be yours.' : S.late ? 'The ledger cannot be reached yet.' : 'Opening the ledger…') : 'No runs yet on this device.';
+    li.textContent = shared ? (S.fresh ? 'Nobody has posted a bounty yet. The first name on the ledger could be yours.' : S.late ? 'The ledger cannot be reached right now.' : 'Opening the ledger…') : 'No runs yet on this device.';
     el.append(li); return;
   }
   const nameOf = (r) => r.handle || (S.names[r.id] && S.names[r.id].name) || 'Drifter';
@@ -60,10 +67,12 @@ function listInto(el, limit) {
 function draw() {
   const shared = S.mode === 'shared' && !S.dead;
   for (const id of ['lb-menu', 'lb-over']) { const el = $(id); if (el) listInto(el, id === 'lb-over' ? 5 : SHOWN); }
-  for (const id of ['lb-title-menu', 'lb-title-over']) { const el = $(id); if (el) el.textContent = shared ? 'The ledger' : 'Your runs on this device'; }
+  for (const id of ['lb-title-menu', 'lb-title-over']) { const el = $(id); if (el) el.textContent = shared ? (S.sb ? 'The public ledger' : 'The ledger') : 'Your runs on this device'; }
   const who = $('who');
   if (who) {
-    who.textContent = !shared ? (S.mode === 'pending' ? 'Checking who is at the door…' : S.hosted ? 'Sign in to claude.ai to see the shared ledger. Until then your runs are kept in this browser only.' : 'No accounts on this copy of the game. Your runs are kept in this browser only.')
+    who.textContent = S.sb ? (S.canPost ? 'The ledger is public. Finish a run and your best bounty goes on it under the name below. There is no sign-up: this browser is given its own anonymous account, and clearing its site data starts a new one.'
+      : 'The public ledger is not taking new names right now. Your runs are kept in this browser.')
+      : !shared ? (S.mode === 'pending' ? 'Checking who is at the door…' : S.hosted ? 'Sign in to claude.ai to see the shared ledger. Until then your runs are kept in this browser only.' : 'No accounts on this copy of the game. Your runs are kept in this browser only.')
       : !S.id ? 'You can read the ledger. Posting a bounty needs a signed-in account the town recognises.'
         : !S.canPost ? 'Signed in' + (S.name ? ' as ' + S.name : '') + '. The ledger is read-only for your account; your runs are kept in this browser.'
           : 'Signed in' + (S.name ? ' as ' + S.name : '') + '. Your best bounty is posted to the ledger, where everyone who opens this page can see it.';
@@ -73,7 +82,7 @@ function draw() {
 let drawQ = false;
 function redraw() { if (drawQ) return; drawQ = true; requestAnimationFrame(() => { drawQ = false; draw(); resolveNames(); }); }
 async function resolveNames() { // names are looked up each time the board is drawn, never stored
-  if (!S.user || S.mode !== 'shared') return;
+  if (!S.user || S.sb || S.mode !== 'shared') return;
   const ids = S.rows.filter((r) => !r.handle && r.id).map((r) => r.id); if (!ids.length) return;
   const ps = await S.user.profiles(ids); let changed = false;
   for (const id of ids) if (ps[id] && (!S.names[id] || S.names[id].name !== ps[id].name)) { S.names[id] = { name: ps[id].name }; changed = true; }
@@ -103,9 +112,55 @@ async function post(run) {
   return mine ? 'New best. The ledger has been corrected.' : 'Posted to the ledger.';
 }
 
+// ---------------------------------------------------------------- the public board (Supabase)
+const net = (e) => !e || !e.status || e.status >= 500; // the request never got an answer worth trusting
+async function twice(fn) { // a dropped request gets one more try
+  try { return await fn(); } catch (e) { if (!net(e)) throw e; await new Promise((r) => setTimeout(r, 700 + Math.random() * 800)); return fn(); }
+}
+const ordinal = (n) => { const k = int(n, 1, 9999999), t = k % 100; return k.toLocaleString() + (t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][k % 10] || 'th'); };
+async function refresh() {
+  if (!S.sb) return;
+  try {
+    const [top, mine] = await Promise.all([twice(() => S.sb.top(FETCHED)), twice(() => S.sb.mine())]);
+    S.id = S.sb.userId();
+    S.rows = (top || []).map((d) => row(d.user_id, d)).filter((r) => r.score > 0);
+    S.mine = mine && mine[0] ? row(mine[0].user_id, mine[0]) : null;
+    S.fresh = true; S.late = false;
+  } catch (e) { S.late = true; }
+  redraw();
+}
+function connectPublic() {
+  S.sb = supabase(supabaseUrl, supabaseKey); S.mode = 'shared'; S.canPost = true; S.id = S.sb.userId();
+  redraw(); refresh();
+}
+// the server keeps the book: a run is opened, each loop is reported as it begins, and the run is closed at the end
+export function runStarted() {
+  if (!S.sb || !S.canPost) { S.run = null; return; }
+  const run = { id: null, bad: null, q: null }; S.run = run;
+  run.q = twice(() => S.sb.startRun()).then((id) => { run.id = id; S.id = S.sb.userId(); }, (e) => { run.bad = e; if (e && e.status === 422) S.canPost = false; });
+}
+export function waveStarted(wave, score, kills) {
+  const run = S.run; if (!run) return;
+  run.q = run.q.then(() => (run.id && !run.bad ? twice(() => S.sb.reportWave(run.id, wave, score, kills)).catch((e) => { run.bad = e; }) : null));
+}
+function closeRun(r) {
+  const run = S.run; S.run = null;
+  if (!run) { S.note = 'This run is kept in this browser; the public ledger is not taking it.'; return; }
+  S.note = 'Posting to the public ledger…';
+  run.q.then(async () => {
+    if (run.bad || !run.id) throw run.bad || new Error('no run');
+    const res = await twice(() => S.sb.finishRun(run.id, r, S.handle));
+    const place = res && res.rank ? ' You stand ' + ordinal(res.rank) + '.' : '';
+    S.note = res && res.posted ? 'Posted to the public ledger.' + place : 'Your best of ' + int(res && res.best, 0, 99999999).toLocaleString() + ' still stands.' + place;
+  }).catch((e) => {
+    S.note = !S.canPost ? 'The public ledger is not taking new names right now. This run is kept in this browser.'
+      : net(e) ? 'The public ledger could not be reached. This run is kept in this browser.' : 'The ledger could not verify this run, so it is kept in this browser only.';
+  }).then(() => { redraw(); return refresh(); });
+}
+
 async function connect() {
   const use = window.claude && typeof window.claude.use === 'function' ? window.claude.use : null;
-  if (!use) return;
+  if (!use) { if (supabaseUrl && supabaseKey) connectPublic(); return; }
   S.hosted = true; S.mode = 'pending'; redraw();
   const [db, user] = await Promise.all([use('db'), use('user')].map((p) => Promise.resolve(p).catch(() => null)));
   if (!db) { S.mode = 'local'; redraw(); return; }
@@ -137,13 +192,14 @@ export function initBoard() {
       const h = cleanHandle(input.value); input.value = h; if (h === S.handle) return;
       S.handle = h; store.set('dustfall.handle', h); redraw();
       // a name already on the ledger follows the change
-      if (S.mode === 'shared' && S.canPost && S.mine && !S.dead) queued(() => attempt(() => S.db.doc('scores/' + S.id).update({ handle: h })).catch(() => {}));
+      if (S.sb) { if (S.mine) S.sb.setHandle(h).then(refresh, () => {}); }
+      else if (S.mode === 'shared' && S.canPost && S.mine && !S.dead) queued(() => attempt(() => S.db.doc('scores/' + S.id).update({ handle: h })).catch(() => {}));
     });
     for (const t of ['keydown', 'keyup', 'keypress']) input.addEventListener(t, (e) => { e.stopPropagation(); if (t === 'keydown' && e.key === 'Enter') input.blur(); });
   }
   const tabs = [...document.querySelectorAll('[data-tab]')];
   const show = (name) => { for (const t of tabs) t.setAttribute('aria-selected', String(t.dataset.tab === name)); for (const p of document.querySelectorAll('[data-panel]')) p.hidden = p.dataset.panel !== name; };
-  for (const t of tabs) t.addEventListener('click', () => show(t.dataset.tab));
+  for (const t of tabs) t.addEventListener('click', () => { show(t.dataset.tab); if (t.dataset.tab === 'ledger') refresh(); });
   draw();
   connect().catch(() => { S.mode = 'local'; redraw(); });
 }
@@ -154,10 +210,11 @@ export function submitRun(run) {
   if (r.score > 0) {
     S.last = r; S.runs = [...S.runs, r].sort((a, b) => b.score - a.score).slice(0, SHOWN);
     store.set('dustfall.runs', S.runs.map(({ score, wave, kills, acc, handle }) => ({ score, wave, kills, acc, handle })));
-    if (S.mode === 'shared' && S.canPost && !S.dead) {
+    if (S.sb) closeRun({ ...r, shots: int(run.shots, 0, 9999999), hits: int(run.hits, 0, 9999999) });
+    else if (S.mode === 'shared' && S.canPost && !S.dead) {
       S.note = 'Posting to the ledger…';
       queued(() => post(r).then((m) => { S.note = m; }, (e) => { S.note = refuse(e); }).then(redraw));
     } else if (S.mode === 'shared' && !S.dead) S.note = 'This run is kept in this browser; the ledger is read-only for you.';
-  }
+  } else S.run = null;
   redraw();
 }

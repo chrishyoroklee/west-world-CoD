@@ -13,7 +13,7 @@ import GLB from '../build/town.glb';
 import RIG from '../vendor/Xbot.glb';
 import * as SND from './sounds.js';
 import * as MUS from './music.js';
-import { initBoard, submitRun } from './board.js';
+import { initBoard, submitRun, runStarted, waveStarted } from './board.js';
 
 const $ = (id) => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -1487,7 +1487,7 @@ function spawnPoint() { // out of sight in the back lots or up the street, close
   return best || [0, player.pos.z > 0 ? -ARENA.z + 2 : ARENA.z - 2];
 }
 function startWave() {
-  wave++; queue = [];
+  wave++; queue = []; waveStarted(wave, score, kills);
   for (let i = 0; i < 2 + wave * 2; i++) queue.push('gunhand');
   for (let i = 0; i < Math.floor(wave / 2); i++) queue.push('bruiser');
   for (let i = 0; i < Math.floor((wave - 1) / 2); i++) queue.push('rifleman');
@@ -1570,7 +1570,7 @@ function toggleFull() {
   drawFull();
   if (wantFull) goFull(); else if (isFull()) { try { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); } catch (e) { /* already out */ } }
 }
-function begin() { initAudio(); resetGame(); state = 'play'; document.body.dataset.state = 'play'; gun.visible = true; lockFails = 0; capture(); feed('1 revolver · 2 rifle · 3 shotgun'); }
+function begin() { initAudio(); resetGame(); runStarted(); state = 'play'; document.body.dataset.state = 'play'; gun.visible = true; lockFails = 0; capture(); feed('1 revolver · 2 rifle · 3 shotgun'); }
 function resume() { initAudio(); state = 'play'; document.body.dataset.state = 'play'; capture(); }
 function pause() {
   if (state !== 'play') return; state = 'pause'; document.body.dataset.state = 'pause'; player.aiming = false; if (actx && actx.suspend) actx.suspend();
@@ -1583,7 +1583,7 @@ function gameOver() {
   $('final-score').textContent = score.toLocaleString(); $('final-wave').textContent = wave; $('final-kills').textContent = kills;
   $('final-acc').textContent = shots ? Math.round((hits / shots) * 100) + '%' : '0%';
   $('final-best').textContent = isBest ? 'New best' : 'Best ' + b.toLocaleString();
-  submitRun({ score, wave, kills, acc: shots ? Math.round((hits / shots) * 100) : 0 });
+  submitRun({ score, wave, kills, shots, hits, acc: shots ? Math.round((hits / shots) * 100) : 0 });
 }
 initBoard();
 $('start').addEventListener('click', begin);

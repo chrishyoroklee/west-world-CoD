@@ -15,6 +15,8 @@ npm install
 npm run dev      # builds, then serves http://localhost:8080 and rebuilds on reload
 ```
 
+Starting a run goes full screen and captures the mouse, so the cursor cannot leave the game; the menu has a switch if you would rather stay windowed.
+
 `npm run build` writes the minified bundle to `dist/game.js`; the `dist/` folder is then a static site you can host anywhere.
 
 | Key | Action |
@@ -27,7 +29,7 @@ npm run dev      # builds, then serves http://localhost:8080 and rebuilds on rel
 | 1 2 3 or mouse wheel | Revolver, lever rifle, coach gun |
 | R | Reload, one round at a time |
 | M | Music on or off |
-| P / Esc | Pause |
+| P / Esc | Pause and release the mouse |
 
 ## How the gunfights work
 
@@ -45,12 +47,28 @@ npm run dev      # builds, then serves http://localhost:8080 and rebuilds on rel
 
 ## Accounts and the leaderboard
 
-`src/board.js` keeps the ledger of best bounties behind one small interface with two back ends:
+`src/board.js` keeps the ledger of best bounties behind one small interface with three back ends, picked at start-up:
 
-- Hosted as a Claude artifact, the page asks the host for the signed-in viewer and a shared document store. Each player has one document, `scores/<their id>`, holding their best run and the name they chose; the store's rules let a player write only their own document. Sign-in is the host's; the game never sees a password. Who may post is decided by how the artifact is shared: the owner and the people they share it with as contributors can post, other signed-in visitors can read the ledger but not write to it.
-- Anywhere else, including a plain `npm run dev` or a static host, there are no accounts and no server. The ten best runs are kept in the browser's `localStorage` and the ledger shows those.
+- **A public board on Supabase**, when a project is filled in (next section). Anyone who opens the page can read the board and post to it. There is no sign-up form: the first run gives the browser an anonymous account, and the name you type goes on the board beside your best score.
+- **Hosted as a Claude artifact**, the page asks the host for the signed-in viewer and a shared document store instead (a page hosted there cannot call outside servers). The owner and the people they share the page with as contributors can post; other signed-in visitors can read.
+- **With neither**, there are no accounts and no server: the ten best runs are kept in the browser's `localStorage`.
 
-Scores are computed in the browser, so the board is for bragging between friends rather than proof against a determined cheat. To run a public leaderboard on your own host, implement the same two calls (`initBoard`, `submitRun`) against a backend that verifies or at least rate-limits submissions.
+### A public leaderboard
+
+1. Create a project at [supabase.com](https://supabase.com).
+2. In the SQL editor, paste `supabase/schema.sql` and run it.
+3. Under Authentication, in the sign-in providers, allow anonymous sign-ins. Turning on the CAPTCHA option there as well slows down anyone creating accounts in bulk.
+4. Put the project URL and its publishable (anon) key in `src/config.js`, then build and host `dist/` on any static host. That key is meant to be public. The `service_role` / secret key must never go in this repository.
+
+### What stops a made-up score
+
+The browser never writes a score. It can only call three database functions, and they keep the book:
+
+- A run is opened on the server, which stamps its own clock.
+- Each loop is reported as it begins. Loops must arrive in order, no sooner than the game's spawn clock allows, with exactly the kills the earlier loops contain and no more bounty than those loops can pay with perfect play.
+- Closing the run applies the same limits to the final figures. A run posts once, only its player's best is kept, and a player can open sixty runs an hour.
+
+So a score cannot be posted with a single request, cannot exceed what the game can pay, and cannot arrive faster than the game can be played. What this does not stop is someone who modifies the game itself and sits through a run; only simulating the game on the server would. Rows that look wrong can be deleted in Supabase's table editor. The limits in `dustfall_wave()` mirror the wave and scoring rules in `src/game.js`: change one, change the other.
 
 ## How it is built
 
@@ -59,7 +77,9 @@ Scores are computed in the browser, so the board is for bragging between friends
 | `src/game.js` | The game: rendering (three.js, GTAO, bloom, colour grade), collision, ballistics, player, enemy AI, waves, HUD |
 | `src/sounds.js` | Every sound effect, synthesised at start-up into Web Audio buffers. There are no audio files |
 | `src/music.js` | The score: instruments (Karplus-Strong plucked strings, whistle, tack piano, percussion) and the sixteen-bar arrangement the game's sequencer plays |
-| `src/board.js` | Sign-in status, local best runs and the shared leaderboard |
+| `src/board.js` | Sign-in status, local best runs and the leaderboard's three back ends |
+| `src/supabase.js`, `src/config.js` | The handful of Supabase calls the public board makes, and where its project URL and public key go |
+| `supabase/schema.sql` | Tables, access rules and the score-checking functions for the public board |
 | `blender/build_assets.py` | Models the town and its interiors, props, guns and wardrobe procedurally with Blender's Python API, generates the PBR textures, and exports `build/town.glb` |
 | `build/town.glb`, `build/meta.json` | Output of that script, committed so you can build without Blender |
 | `scripts/fetch-rig.mjs` | Downloads the character rig (see Credits) |
