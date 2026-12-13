@@ -111,6 +111,11 @@ button.ghost:hover { background: none; color: var(--bone); border-bottom-color: 
 .field input { font: 500 18px/1 var(--font-body); letter-spacing: .06em; color: var(--bone); background: rgba(239,230,214,.07); border: 1px solid rgba(239,230,214,.3); padding: 10px 12px; width: min(260px, 100%); user-select: text; -webkit-user-select: text; }
 .field input:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
 .field input::placeholder { color: rgba(185,167,142,.6); }
+.agent-only { display: none; }
+body.agent .agent-only { display: block; }
+body.agent .human-only { display: none; }
+#agentbar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: min(760px, calc(100% - 520px)); text-align: center; font-size: 13px; letter-spacing: .08em; color: var(--bone); text-shadow: 0 1px 3px rgba(0,0,0,.9); pointer-events: none; opacity: 0; }
+body.agent[data-state="play"] #agentbar { opacity: .85; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -127,6 +132,7 @@ button.ghost:hover { background: none; color: var(--bone); border-bottom-color: 
 <div class="hud" id="cross"><i></i><i></i><i></i><i></i><i></i></div>
 <div id="hitmarker"></div>
 <div id="dmgdir"></div>
+<div id="agentbar" class="agent-only">Agent mode. Time moves only when you act. Click a target to turn and fire · right-click to look · W A S D move · J L turn · I K look up, down · Q sights · R reload · 1 2 3 guns · Space jump · C crouch · . wait</div>
 <div id="banner"><div id="banner-title"></div><div id="banner-sub"></div></div>
 
 <section class="card" id="menu">
@@ -152,6 +158,7 @@ button.ghost:hover { background: none; color: var(--bone); border-bottom-color: 
     <label class="field"><span class="label">Name on the ledger</span><input id="handle" type="text" autocomplete="off" spellcheck="false" placeholder="Drifter"></label>
     <div><span class="label" id="lb-title-menu">The ledger</span><ol class="lb" id="lb-menu"></ol></div>
   </div>
+  <p class="note agent-only">Agent mode is on. The town stands still until you act: every key press or click runs it for a moment. Click on a target to turn to it and fire, right-click to look without firing. J and L turn, I and K look up and down, Q raises or lowers the sights, the full stop key waits. Runs in this mode are not posted to the ledger.</p>
   <div class="row"><button id="start" disabled>Loading the town</button><button type="button" class="ghost" id="fs-menu">Full screen: on</button><span class="note" id="best"></span></div>
 </section>
 

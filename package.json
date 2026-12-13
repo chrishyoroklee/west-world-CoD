@@ -9,7 +9,8 @@
     "rig": "node scripts/fetch-rig.mjs",
     "build": "node scripts/fetch-rig.mjs && esbuild src/game.js --bundle --minify --format=esm --loader:.glb=binary --outfile=dist/game.js",
     "dev": "node scripts/fetch-rig.mjs && esbuild src/game.js --bundle --format=esm --loader:.glb=binary --outfile=dist/game.js --servedir=dist --serve=8080",
-    "assets": "python3 blender/build_assets.py"
+    "assets": "python3 blender/build_assets.py",
+    "agent": "node agent/baseline.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

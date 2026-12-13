@@ -8,7 +8,7 @@ Dustfall is an original game. It is not affiliated with any film, television ser
 
 ## Play
 
-You need Node 18 or newer, a desktop browser with WebGL 2, and a keyboard and mouse.
+Play it in the browser at https://chrishyoroklee.github.io/west-world-CoD/, or run it yourself. You need Node 18 or newer, a desktop browser with WebGL 2, and a keyboard and mouse.
 
 ```sh
 npm install
@@ -70,6 +70,10 @@ The browser never writes a score. It can only call three database functions, and
 
 So a score cannot be posted with a single request, cannot exceed what the game can pay, and cannot arrive faster than the game can be played. What this does not stop is someone who modifies the game itself and sits through a run; only simulating the game on the server would. Rows that look wrong can be deleted in Supabase's table editor. The limits in `dustfall_wave()` mirror the wave and scoring rules in `src/game.js`: change one, change the other.
 
+## Playing it with a program
+
+The game doubles as an environment for agents. Add `#agent` to the address and it becomes turn-based for an agent that works from screenshots and key presses: time moves only when the agent acts, and clicking a target turns to it and fires. For code, `window.dustfall` offers `reset`, `step`, `observe` and `screenshot`, with seeded, repeatable episodes that run about thirty times faster than real time; `agent/` has Node and Python wrappers and a scripted baseline. Details are in [agent/README.md](agent/README.md). Agent runs never reach a leaderboard.
+
 ## How it is built
 
 | Path | What it is |
@@ -82,6 +86,8 @@ So a score cannot be posted with a single request, cannot exceed what the game c
 | `supabase/schema.sql` | Tables, access rules and the score-checking functions for the public board |
 | `blender/build_assets.py` | Models the town and its interiors, props, guns and wardrobe procedurally with Blender's Python API, generates the PBR textures, and exports `build/town.glb` |
 | `build/town.glb`, `build/meta.json` | Output of that script, committed so you can build without Blender |
+| `agent/` | The environment wrappers (`env.mjs`, `dustfall_env.py`), a scripted baseline and the interface reference |
+| `.github/workflows/pages.yml` | Builds the game and publishes it to GitHub Pages on every push to `main` |
 | `scripts/fetch-rig.mjs` | Downloads the character rig (see Credits) |
 | `dist/index.html` | Page, menus and HUD |
 

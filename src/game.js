@@ -16,8 +16,10 @@ import * as MUS from './music.js';
 import { initBoard, submitRun, runStarted, waveStarted } from './board.js';
 
 const $ = (id) => document.getElementById(id);
-const rand = (a, b) => a + Math.random() * (b - a);
-const pick = (arr) => arr[(Math.random() * arr.length) | 0];
+// every roll the simulation makes goes through rng, so an agent can seed a run and have it play out the same again
+let rng = Math.random;
+const rand = (a, b) => a + rng() * (b - a);
+const pick = (arr) => arr[(rng() * arr.length) | 0];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -251,7 +253,7 @@ function buildTown() {
   const wires = new THREE.LineSegments(wg, new THREE.LineBasicMaterial({ color: 0x1a1512 })); wires.layers.set(FX); scene.add(wires);
   // rail fence down both flanks; discreet perimeter markers behind it
   const fences = [], markers = [];
-  for (let z = -ARENA.z - 20; z <= ARENA.z + 20; z += 3.1) for (const s of [-1, 1]) if (Math.random() > 0.08) fences.push({ x: s * (ARENA.x + 1.2), z, r: Math.PI / 2 + rand(-0.03, 0.03) });
+  for (let z = -ARENA.z - 20; z <= ARENA.z + 20; z += 3.1) for (const s of [-1, 1]) if (rng() > 0.08) fences.push({ x: s * (ARENA.x + 1.2), z, r: Math.PI / 2 + rand(-0.03, 0.03) });
   instanced('Fence', fences);
   for (let z = -ARENA.z; z <= ARENA.z; z += 16) for (const s of [-1, 1]) markers.push({ x: s * (ARENA.x + 3.5), z });
   instanced('Marker', markers);
@@ -259,14 +261,14 @@ function buildTown() {
   // ---- desert
   const rocksA = [], rocksB = [], cactA = [], cactB = [];
   for (const [x, z, s] of [[-29, -50, 1.5], [29, 49, 1.2], [-30, 30, 1], [30, -45, 1.2], [-29, 12, 1.2], [29, -12, 1], [16, 50, 0.9], [-14, -50, 1]]) {
-    (Math.random() < 0.5 ? rocksA : rocksB).push({ x, z, s, r: rand(0, 6), y: -0.05 }); addCollider(x, z, 1.5 * s, 1.5 * s, 0.7 * s);
+    (rng() < 0.5 ? rocksA : rocksB).push({ x, z, s, r: rand(0, 6), y: -0.05 }); addCollider(x, z, 1.5 * s, 1.5 * s, 0.7 * s);
   }
   for (let i = 0; i < 160; i++) {
     const a = rand(0, 6.283), r = rand(46, 420), x = Math.cos(a) * r, z = Math.sin(a) * r * 1.15;
     if (Math.abs(x) < ARENA.x + 4 && Math.abs(z) < ARENA.z + 30) continue;
     if (Math.abs(x) < 12) continue;
-    if (Math.random() < 0.35) (Math.random() < 0.5 ? cactA : cactB).push({ x, z, r: rand(0, 6), s: rand(0.7, 1.5) });
-    else (Math.random() < 0.5 ? rocksA : rocksB).push({ x, z, r: rand(0, 6), s: V(rand(0.6, 4), rand(0.5, 2.6), rand(0.6, 4)) });
+    if (rng() < 0.35) (rng() < 0.5 ? cactA : cactB).push({ x, z, r: rand(0, 6), s: rand(0.7, 1.5) });
+    else (rng() < 0.5 ? rocksA : rocksB).push({ x, z, r: rand(0, 6), s: V(rand(0.6, 4), rand(0.5, 2.6), rand(0.6, 4)) });
   }
   for (const [x, z] of [[-27, -40], [26, 36], [-25, 50], [28, -34], [-31, 0]]) cactA.push({ x, z, r: rand(0, 6), s: 1.1 });
   instanced('RockA', rocksA); instanced('RockB', rocksB); instanced('CactusA', cactA); instanced('CactusB', cactB);
@@ -294,9 +296,9 @@ function buildTown() {
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), c = new THREE.Color();
   for (let i = 0; i < N; i++) {
     let x, z, tries = 0;
-    do { const r = Math.pow(Math.random(), 1.6) * 330 + 4, a = rand(0, 6.283); x = Math.cos(a) * r; z = Math.sin(a) * r * 1.2; tries++; }
+    do { const r = Math.pow(rng(), 1.6) * 330 + 4, a = rand(0, 6.283); x = Math.cos(a) * r; z = Math.sin(a) * r * 1.2; tries++; }
     while (tries < 20 && ((Math.abs(x) < 9.5 && Math.abs(z) < 200) || inCollider(x, z, 0.4) || insideOf(x, z, 3)));
-    const s = rand(0.35, 1.25) * (Math.random() < 0.12 ? 1.8 : 1);
+    const s = rand(0.35, 1.25) * (rng() < 0.12 ? 1.8 : 1);
     m4.compose(V(x, terrainH(x, z) - 0.03, z), q.setFromEuler(e.set(0, rand(0, 6.283), 0)), V(s * rand(0.9, 1.5), s, s * rand(0.9, 1.5)));
     brush.setMatrixAt(i, m4); brush.setColorAt(i, c.setHSL(rand(0.09, 0.2), rand(0.15, 0.4), rand(0.42, 0.7)));
   }
@@ -392,7 +394,7 @@ function initAudio() {
     verb = actx.createConvolver(); verb.buffer = buf(SND.canyonIR(sr, 0), SND.canyonIR(sr, 1));
     const vg = actx.createGain(); vg.gain.value = 0.5; verb.connect(vg).connect(master);
     // wind
-    const nb = actx.createBuffer(1, sr * 4, sr), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    const nb = actx.createBuffer(1, sr * 4, sr), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = rng() * 2 - 1;
     const src = actx.createBufferSource(); src.buffer = nb; src.loop = true;
     const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 380; f.Q.value = 0.4;
     const g = actx.createGain(); g.gain.value = 0.08; windG = g; windF = f;
@@ -428,7 +430,7 @@ const sfx = {
   shell() { play(SB.shell, { vol: 0.5 }); },
   loadAt(p) { play(SB.load, heard(p, { vol: 0.5, ref: 5 })); },
   whiz(pan) { play(SB.whiz, { vol: 0.75, pan, wet: 0.08 }); },
-  impact(p, wood) { play(wood ? SB.wood : SB.dirt, heard(p, { vol: wood ? 0.8 : 0.6, ref: 7, wet: 0.05 })); if (wood ? Math.random() < 0.1 : Math.random() < 0.22) play(SB.rico, heard(p, { vol: 0.35, ref: 9, wet: 0.2 })); },
+  impact(p, wood) { play(wood ? SB.wood : SB.dirt, heard(p, { vol: wood ? 0.8 : 0.6, ref: 7, wet: 0.05 })); if (wood ? rng() < 0.1 : rng() < 0.22) play(SB.rico, heard(p, { vol: 0.35, ref: 9, wet: 0.2 })); },
   flesh(p) { play(SB.flesh, heard(p, { vol: 0.9, ref: 16 })); },
   bodyfall(p) { play(SB.bodyfall, heard(p, { vol: 0.8, ref: 9, delay: 0.45 })); },
   thud() { play(SB.wood, { vol: 0.9, rate: 0.6 }); },
@@ -621,7 +623,7 @@ function rayCapsule(ro, rd, pa, pb, r) { // distance along the ray to a capsule,
   }
   return -1;
 }
-function gauss() { let s = 0; for (let i = 0; i < 4; i++) s += Math.random(); return (s - 2) * 1.732; } // near enough to a unit normal
+function gauss() { let s = 0; for (let i = 0; i < 4; i++) s += rng(); return (s - 2) * 1.732; } // near enough to a unit normal
 const bullets = [], tracerPool = [];
 const tracerMats = [0.42, 0.6].map((o, i) => new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffe6b0).multiplyScalar(i ? 2 : 1.5), transparent: true, opacity: o, blending: THREE.AdditiveBlending, depthWrite: false }));
 function spawnBullet(from, dir, o) {
@@ -767,13 +769,13 @@ function fire() {
   sfx.shot(W.snd); drawAmmo();
   // the round leaves along the barrel: wherever the sights have drifted when aimed, a loose cone from the hip
   camera.updateMatrixWorld(); camera.matrixWorld.extractBasis(_fx, _fy, _fz);
-  const a = player.ads, sp = player.spread, ang = rand(0, 6.283), rad = Math.sqrt(Math.random()) * sp;
+  const a = player.ads, sp = player.spread, ang = rand(0, 6.283), rad = Math.sqrt(rng()) * sp;
   const o = camera.position.clone(), d = _fz.clone().negate().addScaledVector(_fx, player.aimX * a + Math.cos(ang) * rad).addScaledVector(_fy, player.aimY * a + Math.sin(ang) * rad).normalize();
   gun.updateWorldMatrix(true, false);
   const mz = gun.localToWorld(V(W.muzzle[0], W.muzzle[1], W.muzzle[2])), off = mz.clone().sub(o), shot = { hit: false, near: new Set() };
   for (let i = 0; i < W.pellets; i++) {
     const pd = d.clone();
-    if (W.cone) { const pa = rand(0, 6.283), pr = Math.sqrt(Math.random()) * W.cone; pd.addScaledVector(_fx, Math.cos(pa) * pr).addScaledVector(_fy, Math.sin(pa) * pr).normalize(); }
+    if (W.cone) { const pa = rand(0, 6.283), pr = Math.sqrt(rng()) * W.cone; pd.addScaledVector(_fx, Math.cos(pa) * pr).addScaledVector(_fy, Math.sin(pa) * pr).normalize(); }
     spawnBullet(o, pd, { speed: W.speed * rand(0.97, 1.03), dmg: W.dmg, owner: null, pen: W.pen, wpn: W, off, shot });
   }
   muzzleLight.intensity = 60 + W.flash * 120; muzzleFlash.visible = true; muzzleFlash.scale.setScalar(rand(0.8, 1.2) * W.flash * (1 - a * 0.35)); muzzleFlash.material.rotation = rand(0, 6);
@@ -817,6 +819,10 @@ function updatePlayer(dt) {
   // in the air you keep your momentum and can only nudge it
   if (!player.air) { const k = 1 - Math.exp(-dt * 11); player.vel.x += (wx * sp - player.vel.x) * k; player.vel.z += (wz * sp - player.vel.z) * k; }
   else if (l > 0) { const k = 1 - Math.exp(-dt * 1.6), keep = Math.max(Math.hypot(player.vel.x, player.vel.z), 3); player.vel.x += (wx * keep - player.vel.x) * k; player.vel.z += (wz * keep - player.vel.z) * k; }
+  { // I J K L turn the view from the keyboard, for anyone without a mouse
+    const tr = (keys.KeyJ ? 1 : 0) - (keys.KeyL ? 1 : 0), up = (keys.KeyI ? 1 : 0) - (keys.KeyK ? 1 : 0);
+    if (tr) player.yaw += tr * 1.5 * dt; if (up) player.pitch = clamp(player.pitch + up * 0.9 * dt, -1.45, 1.45);
+  }
   player.jumpBuf -= dt;
   if (player.jumpBuf > 0 && !player.air) { player.vy = JUMP; player.air = true; player.jumpBuf = 0; player.crouching = false; sfx.jump(); }
   player.pos.x += player.vel.x * dt; player.pos.z += player.vel.z * dt;
@@ -913,6 +919,7 @@ function updatePlayer(dt) {
 
 // ================================================================ townsfolk
 const enemies = [];
+let enemySeq = 0;
 let rig = null, rigMeshes = [], rigRegions = [];
 const TYPES = { // sigma: how far their aim wanders (radians); lag: how far behind a moving target their aim trails (seconds)
   gunhand: { hp: 100, walk: 1.5, run: 4.7, scale: 1, score: 100, weapon: 'Sixgun', muzzle: [0, 0.275, 0.042], label: 'Gunhand', rMin: 7, rPref: 17, rMax: 32, dmg: 20, sigma: 0.032, lag: 0.22, speed: 270, rounds: 6, reload: 3.2, snd: 'pistol' },
@@ -1060,14 +1067,14 @@ function coverSpot(cv, P, out) { // the point on the far side of a piece of cove
 const _los1 = V(0, 0, 0), _los2 = V(0, 0, 0);
 class Enemy {
   constructor(type, x, z) {
-    const d = TYPES[type], oi = (Math.random() * OUTFITS[type].length) | 0, o = OUTFITS[type][oi];
+    const d = TYPES[type], oi = (rng() * OUTFITS[type].length) | 0, o = OUTFITS[type][oi];
     Object.assign(this, {
       type, def: d, outfit: o, hp: d.hp + (type === 'bruiser' ? Math.floor(wave / 4) * 40 : 0), scale: d.scale * rand(0.97, 1.03), dead: false, t: 0,
       aim: 0, aimW: 0, flinch: 0, flinchSide: 0, stun: 0, crouchW: 0, kick: 0, mode: 'move', cover: null, goalT: 0, hideT: 0, burst: 0, bursts: 0, noLos: 0, los: false, losT: 0,
       navT: 0, way: null, stuck: 0, detour: 0, detourDir: 1, glint: null, lockAt: null, fallDir: -1, dropped: null, stepT: 0, push: 0,
       supp: 0, limp: 0, dip: 0, hurtArm: 0, rounds: d.rounds || 0, reloadT: 0, aimHeld: 0, lastSeen: -99, lead: rand(0.3, 0.9), volley: 0, pool: null, blind: null,
     });
-    this.pos = V(x, 0, z); this.goal = V(x, 0, z); this.headPos = V(x, 1.68 * this.scale, z); this.track = aimPoint(V(0, 0, 0)); this.kv = V(0, 0, 0);
+    this.id = ++enemySeq; this.pos = V(x, 0, z); this.goal = V(x, 0, z); this.headPos = V(x, 1.68 * this.scale, z); this.track = aimPoint(V(0, 0, 0)); this.kv = V(0, 0, 0);
     this.root = new THREE.Group(); this.root.rotation.order = 'YXZ';
     this.body = cloneSkinned(rig.scene); this.body.scale.setScalar(this.scale); this.root.add(this.body);
     const geos = outfitGeos(type, oi); let gi = 0;
@@ -1118,8 +1125,8 @@ class Enemy {
     for (const n of ['idle', 'walk', 'run']) { const a = this.mixer.clipAction(THREE.AnimationClip.findByName(rig.animations, n)); a.play(); a.setEffectiveWeight(n === 'run' ? 1 : 0); this.act[n] = a; }
     this.mixer.update(rand(0, 1));
     this.w = { idle: 0, walk: 0, run: 1 };
-    this.strafe = Math.random() < 0.5 ? -1 : 1; this.strafeT = rand(1, 3);
-    this.bold = Math.random() < 0.3; // some never bother with cover
+    this.strafe = rng() < 0.5 ? -1 : 1; this.strafeT = rand(1, 3);
+    this.bold = rng() < 0.3; // some never bother with cover
     this.kneeL = rand(0.35, 1.0); this.kneeR = rand(0.35, 1.0); this.twist = rand(-0.3, 0.3); this.armL = rand(0, 1); this.armR = rand(0, 1);
     this.root.position.copy(this.pos); this.root.rotation.y = Math.atan2(player.pos.x - x, player.pos.z - z);
     scene.add(this.root); this.root.updateMatrixWorld(true); this.syncJoints();
@@ -1133,8 +1140,8 @@ class Enemy {
   suppress(k) { // a round going past: aim goes to pieces, and most of them get their heads down
     this.supp = Math.min(1, this.supp + k);
     if (this.type === 'bruiser') return;
-    if (this.mode === 'fire' && this.cover && Math.random() < 0.6) { tokens.delete(this); if (this.glint) { this.root.remove(this.glint); this.glint = null; } this.mode = 'hide'; this.hideT = rand(0.7, 1.6); }
-    else if ((this.mode === 'open' || (this.mode === 'fire' && !this.cover)) && !this.bold && Math.random() < 0.5) { tokens.delete(this); if (this.glint) { this.root.remove(this.glint); this.glint = null; } this.mode = 'move'; this.goalT = 0; }
+    if (this.mode === 'fire' && this.cover && rng() < 0.6) { tokens.delete(this); if (this.glint) { this.root.remove(this.glint); this.glint = null; } this.mode = 'hide'; this.hideT = rand(0.7, 1.6); }
+    else if ((this.mode === 'open' || (this.mode === 'fire' && !this.cover)) && !this.bold && rng() < 0.5) { tokens.delete(this); if (this.glint) { this.root.remove(this.glint); this.glint = null; } this.mode = 'move'; this.goalT = 0; }
   }
   // The mixer writes a bone only when its animated value changes, so the procedural layer has to be
   // lifted off again wherever the mixer left last frame's result in place.
@@ -1182,7 +1189,7 @@ class Enemy {
     this.dead = true; this.t = 0; this.release(); sfx.bodyfall(this.pos);
     for (const a of Object.values(this.act)) a.paused = true;
     // a round from the front puts them on their back, one from behind on their face; the push depends on what hit them
-    this.fallDir = (fwd < 0 ? Math.random() < 0.85 : Math.random() < 0.15) ? -1 : 1; if (zone === 'leg' && Math.random() < 0.5) this.fallDir = 1;
+    this.fallDir = (fwd < 0 ? rng() < 0.85 : rng() < 0.15) ? -1 : 1; if (zone === 'leg' && rng() < 0.5) this.fallDir = 1;
     this.twist = clamp(side * 0.7, -0.5, 0.5) + rand(-0.15, 0.15);
     this.kv.set(dir.x, 0, dir.z).multiplyScalar(wpn ? wpn.knock : 0.8);
     // the weapon leaves the hand
@@ -1193,13 +1200,13 @@ class Enemy {
       h.updateWorldMatrix(true, false); scene.attach(h);
       this.dropped.push({ o: h, floor: 0.02, vy: 3.4, v: away.multiplyScalar(rand(1.5, 2.6)).add(V(rand(-0.6, 0.6), 0, rand(-0.6, 0.6))), q: new THREE.Quaternion().setFromAxisAngle(Yaxis, rand(0, 6.28)), rest: false, spin: rand(4, 9) });
     }
-    const now = performance.now();
+    const now = time * 1000; // game time, so a run plays the same stepped by an agent as it does live
     combo = now - lastKill < 3500 ? Math.min(combo + 1, 8) : 1; lastKill = now;
     score += (this.def.score + (head ? 50 : 0)) * combo; kills++;
     $('score').textContent = score.toLocaleString();
     feed(`${this.def.label} decommissioned${head ? ' · head' : ''}${combo > 1 ? ` ×${combo}` : ''}`);
-    if (Math.random() < (player.hp < 50 ? 0.32 : 0.15)) spawnTonic(this.pos);
-    else if (Math.random() < (this.def.long ? 0.8 : 0.22)) spawnTonic(this.pos, 'ammo');
+    if (rng() < (player.hp < 50 ? 0.32 : 0.15)) spawnTonic(this.pos);
+    else if (rng() < (this.def.long ? 0.8 : 0.22)) spawnTonic(this.pos, 'ammo');
   }
   crouchPose(thL, thR, lean) {
     const b = this.b, ax = _ax.set(1, 0, 0).applyQuaternion(this.root.quaternion);
@@ -1273,7 +1280,7 @@ class Enemy {
       }
       if (this.cover) {
         const gd = Math.hypot(this.goal.x - this.pos.x, this.goal.z - this.pos.z);
-        if (gd < 0.5) { this.mode = 'hide'; this.hideT = rand(0.25, 0.9); this.bursts = 2 + ((Math.random() * 3) | 0); }
+        if (gd < 0.5) { this.mode = 'hide'; this.hideT = rand(0.25, 0.9); this.bursts = 2 + ((rng() * 3) | 0); }
         else { [mx, mz] = this.steer(this.goal.x, this.goal.z, dt); run = gd > 2.5; faceMove = true; }
       } else if (dist > d.rPref - this.push * 3 || !this.los) { [mx, mz] = this.steer(P.x, P.z, dt); run = dist > d.rPref + 4 || !this.los; faceMove = true; }
       else { this.mode = 'open'; this.hideT = rand(0.15, 0.6); }
@@ -1333,7 +1340,7 @@ class Enemy {
     }
     resolveCircle(this.pos, 0.4 * this.scale);
     const moved = this.pos.distanceTo(before), want = Math.hypot(mx, mz) * sp * dt;
-    if (want > 1e-5 && moved < want * 0.35) { this.stuck += dt; if (this.stuck > 0.25 && this.detour <= 0) { this.detour = rand(0.8, 1.6); this.detourDir = Math.random() < 0.5 ? -1 : 1; this.stuck = 0; this.navT = 0; } }
+    if (want > 1e-5 && moved < want * 0.35) { this.stuck += dt; if (this.stuck > 0.25 && this.detour <= 0) { this.detour = rand(0.8, 1.6); this.detourDir = rng() < 0.5 ? -1 : 1; this.stuck = 0; this.navT = 0; } }
     else this.stuck = Math.max(0, this.stuck - dt);
     // face where you run, otherwise face the marshal
     let dy = (faceMove && want > 1e-5 ? Math.atan2(mx, mz) : Math.atan2(dx, dz)) - this.root.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
@@ -1371,7 +1378,7 @@ class Enemy {
   }
   startAim() {
     const d = this.def;
-    this.aim = d.aimT || rand(0.45, 0.75); this.burst = Math.min(this.rounds, d.volley || 1 + ((Math.random() * 3) | 0));
+    this.aim = d.aimT || rand(0.45, 0.75); this.burst = Math.min(this.rounds, d.volley || 1 + ((rng() * 3) | 0));
     this.lockAt = null; this.volley = 0; this.aimHeld = 0;
     if (Math.hypot(player.pos.x - this.pos.x, player.pos.z - this.pos.z) < 40) sfx.cockAt(this.pos);
   }
@@ -1475,10 +1482,10 @@ function spawnPoint() { // out of sight in the back lots or up the street, close
   let best = null, bs = -Infinity;
   const eye = aimPoint(V(0, 0, 0));
   for (let tries = 0; tries < 28; tries++) {
-    const r = Math.random(); let x, z;
-    if (r < 0.6) { x = (Math.random() < 0.5 ? -1 : 1) * rand(22, 32); z = rand(-ARENA.z + 3, ARENA.z - 3); }
+    const r = rng(); let x, z;
+    if (r < 0.6) { x = (rng() < 0.5 ? -1 : 1) * rand(22, 32); z = rand(-ARENA.z + 3, ARENA.z - 3); }
     else if (r < 0.85) { x = rand(-7, 7); z = rand(-ARENA.z + 2, ARENA.z - 2); }
-    else { x = (Math.random() < 0.5 ? -1 : 1) * rand(13, 20); z = pick([-12.5, 12.5, -40, 40]) + rand(-1.5, 1.5); }
+    else { x = (rng() < 0.5 ? -1 : 1) * rand(13, 20); z = pick([-12.5, 12.5, -40, 40]) + rand(-1.5, 1.5); }
     const d = Math.hypot(x - player.pos.x, z - player.pos.z);
     if (d < 30 || inCollider(x, z, 0.7)) continue;
     const seen = clearLine(eye, V(x, 1.5, z)), sc = (seen ? (d > 55 ? -20 : -60) : 0) - Math.abs(d - 46) + rand(0, 8);
@@ -1487,12 +1494,12 @@ function spawnPoint() { // out of sight in the back lots or up the street, close
   return best || [0, player.pos.z > 0 ? -ARENA.z + 2 : ARENA.z - 2];
 }
 function startWave() {
-  wave++; queue = []; waveStarted(wave, score, kills);
+  wave++; queue = []; if (!agent.on) waveStarted(wave, score, kills);
   for (let i = 0; i < 2 + wave * 2; i++) queue.push('gunhand');
   for (let i = 0; i < Math.floor(wave / 2); i++) queue.push('bruiser');
   for (let i = 0; i < Math.floor((wave - 1) / 2); i++) queue.push('rifleman');
   for (let i = 0; i < Math.floor(wave / 3); i++) queue.push('scatter');
-  queue.sort(() => Math.random() - 0.5);
+  queue.sort(() => rng() - 0.5);
   spawnT = 1.5; restock();
   $('wave').textContent = String(wave).padStart(2, '0');
   banner(`Loop ${wave}`, wave === 1 ? 'They are off script. Use the cover; they will' : wave === 2 ? 'Bruisers close the distance. Keep moving' : wave === 3 ? 'A glint means a rifle is on you. Break the line' : wave === 4 ? 'Scatterguns. Do not let them get close' : 'Hold the street');
@@ -1534,9 +1541,10 @@ function saveBest(v) { try { localStorage.setItem('dustfall.best', String(v)); }
 function resetGame() {
   for (const e of enemies) e.remove(); enemies.length = 0; tokens.clear(); for (const c of nav.covers) c.by = null;
   for (const t of tonics) { scene.remove(t.m); if (t.spot) t.spot.item = null; } tonics.length = 0;
-  Object.assign(player, { hp: 100, cycle: 0, open: 0, swap: null, swapK: 0, reload: 0, cool: 0, kick: 0, yaw: 0, pitch: 0, ads: 0, aiming: false, y: 0, vy: 0, air: false, jumpBuf: 0, land: 0, crouching: false, crouch: 0, recoil: 0, recoilTo: 0, bloom: 0, hammer: 1, hammerTo: 1, cockT: 0, lastHit: -99, supp: 0 });
+  Object.assign(player, { hp: 100, cycle: 0, open: 0, swap: null, swapK: 0, reload: 0, cool: 0, kick: 0, yaw: 0, pitch: 0, ads: 0, aiming: false, y: 0, vy: 0, air: false, jumpBuf: 0, land: 0, crouching: false, crouch: 0, recoil: 0, recoilTo: 0, bloom: 0, hammer: 1, hammerTo: 1, cockT: 0, lastHit: -99, supp: 0, bob: 0, spin: 0, spinTo: 0, swayX: 0, swayY: 0, aimX: 0, aimY: 0, spread: 0.03, inside: null });
+  shake = 0; hurtFx = 0;
   player.pos.set(0, 0, 44); player.vel.set(0, 0, 0);
-  wave = 0; score = 0; combo = 1; kills = 0; shots = 0; hits = 0; queue = []; restT = 2.5;
+  wave = 0; score = 0; combo = 1; lastKill = -1e9; kills = 0; shots = 0; hits = 0; queue = []; restT = 2.5;
   WEAPONS.forEach((w, i) => { inv[i].ammo = w.mag; inv[i].reserve = w.reserve; }); clearBullets(); equip(0);
   $('score').textContent = '0'; $('wave').textContent = '01'; $('feed').innerHTML = '';
   drawHealth(); drawAmmo();
@@ -1563,14 +1571,14 @@ function useDragLook() {
   if (dragLook) return; dragLook = true; document.body.classList.add('drag');
   feed(isFull() ? 'Mouse capture unavailable: move to look, push against the screen edge to keep turning' : 'Mouse capture unavailable: hold the mouse button and drag to look, F to fire');
 }
-function capture() { goFull().then(() => { if (state === 'play') lock(); }); }
+function capture() { if (agent.on) return; goFull().then(() => { if (state === 'play') lock(); }); }
 function drawFull() { for (const id of ['fs-menu', 'fs-pause']) { const b = $(id); if (b) { b.textContent = 'Full screen: ' + (wantFull ? 'on' : 'off'); b.setAttribute('aria-pressed', String(wantFull)); } } }
 function toggleFull() {
   wantFull = !wantFull; try { localStorage.setItem('dustfall.full', wantFull ? 'on' : 'off'); } catch (e) { /* storage unavailable */ }
   drawFull();
   if (wantFull) goFull(); else if (isFull()) { try { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); } catch (e) { /* already out */ } }
 }
-function begin() { initAudio(); resetGame(); runStarted(); state = 'play'; document.body.dataset.state = 'play'; gun.visible = true; lockFails = 0; capture(); feed('1 revolver · 2 rifle · 3 shotgun'); }
+function begin() { initAudio(); resetGame(); if (!agent.on) runStarted(); state = 'play'; document.body.dataset.state = 'play'; gun.visible = true; lockFails = 0; capture(); feed('1 revolver · 2 rifle · 3 shotgun'); }
 function resume() { initAudio(); state = 'play'; document.body.dataset.state = 'play'; capture(); }
 function pause() {
   if (state !== 'play') return; state = 'pause'; document.body.dataset.state = 'pause'; player.aiming = false; if (actx && actx.suspend) actx.suspend();
@@ -1583,7 +1591,7 @@ function gameOver() {
   $('final-score').textContent = score.toLocaleString(); $('final-wave').textContent = wave; $('final-kills').textContent = kills;
   $('final-acc').textContent = shots ? Math.round((hits / shots) * 100) + '%' : '0%';
   $('final-best').textContent = isBest ? 'New best' : 'Best ' + b.toLocaleString();
-  submitRun({ score, wave, kills, shots, hits, acc: shots ? Math.round((hits / shots) * 100) : 0 });
+  if (!agent.on) submitRun({ score, wave, kills, shots, hits, acc: shots ? Math.round((hits / shots) * 100) : 0 }); // an agent's runs stay off the ledger
 }
 initBoard();
 $('start').addEventListener('click', begin);
@@ -1595,7 +1603,7 @@ let lockAt = 0;
 document.addEventListener('pointerlockchange', () => {
   lockAt = performance.now();
   if (locked()) { lockFails = 0; lockTry++; if (dragLook) { dragLook = false; document.body.classList.remove('drag'); } }
-  else if (state === 'play' && !dragLook) pause();
+  else if (state === 'play' && !dragLook && !agent.on) pause();
 });
 document.addEventListener('pointerlockerror', () => lockFailed(lockTry));
 document.addEventListener('mousemove', (e) => {
@@ -1610,6 +1618,7 @@ document.addEventListener('mousemove', (e) => {
 let rmb = false;
 canvas.addEventListener('mousedown', (e) => {
   if (state !== 'play') return;
+  if (agent.on) { if (!agent.api) agentClick(e); return; }
   if (!locked()) { // not captured: this click asks for it again rather than firing a round
     if (performance.now() - lockAt > 1300) lock();
     if (!dragLook) return;
@@ -1627,6 +1636,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (state === 'play' && !player.swap) switchTo((cur + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length); }, { passive: false });
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
+  if (agent.on && !agent.api && state === 'play') { agent.budget = agent.tick; if (e.code === 'KeyQ' && !e.repeat) agent.aim = !agent.aim; }
   if (state === 'play') {
     if (e.code === 'KeyR') startReload();
     if (e.code === 'KeyM' && !e.repeat) toggleMusic();
@@ -1639,8 +1649,103 @@ window.addEventListener('keydown', (e) => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   } else if (state === 'pause' && e.code === 'KeyP') resume();
 });
-window.addEventListener('keyup', (e) => { keys[e.code] = false; if (e.code === 'KeyQ') player.aiming = false; });
-window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; if (state === 'play') pause(); });
+window.addEventListener('keyup', (e) => { if (agent.on && !agent.api && state === 'play') return; keys[e.code] = false; if (e.code === 'KeyQ') player.aiming = false; }); // an agent's key lasts its whole tick
+window.addEventListener('blur', () => { if (agent.on) return; for (const k in keys) keys[k] = false; if (state === 'play') pause(); });
+
+// ================================================================ agents
+// Two ways for a program to play.
+//  1. Turn-based play through the ordinary page, for an agent that sees screenshots and presses keys. Open the page
+//     with #agent (or ?agent): the world only moves when the agent acts, each key press or click running it for one
+//     tick, and a click on the picture turns to that spot and fires. No mouse capture, no full screen, no ledger.
+//  2. window.dustfall, a reset / step / observe interface for code driving the page (agent/README.md).
+const agentCfg = window.DUSTFALL_CONFIG || {}, query = new URLSearchParams(location.search);
+const agent = {
+  on: !!agentCfg.agent || query.has('agent') || /^#agent\b/.test(location.hash),
+  api: false, render: true, aim: false, budget: 0, fire: false,
+  tick: clamp(+query.get('tick') || +agentCfg.agentTick || 0.4, 0.05, 2),
+  last: null,
+};
+if (agent.on) document.body.classList.add('agent');
+function agentClick(e) { // turn to the point clicked; the left button also fires once the view has come round
+  const r = canvas.getBoundingClientRect();
+  const v = _ag.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2, 0.5).unproject(camera).sub(camera.position).normalize();
+  player.yaw = Math.atan2(-v.x, -v.z); player.pitch = clamp(Math.asin(clamp(v.y, -1, 1)) - player.recoil, -1.45, 1.45);
+  agent.fire = e.button === 0; agent.budget = agent.tick;
+}
+const _ag = new THREE.Vector3();
+function agentFrame() { // spend the time the last action bought in one go, so the very next picture shows where things came to rest
+  player.aiming = agent.aim;
+  while (agent.budget > 1e-6 && state === 'play') {
+    const d = Math.min(1 / 60, agent.budget); sim(d); agent.budget -= d;
+    if (agent.fire) { agent.fire = false; fire(); }
+  }
+  if (agent.budget <= 1e-6) { agent.budget = 0; for (const k in keys) keys[k] = false; }
+}
+function mulberry(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), r3 = (v) => Math.round(v * 1000) / 1000;
+function observe() {
+  const eye = camera.position, alive = enemies.filter((e) => !e.dead);
+  const rel = (p, y) => { const dx = p.x - eye.x, dz = p.z - eye.z, d = Math.hypot(dx, dz); return { dist: r3(d), bearing: r3(wrap(player.yaw - Math.atan2(-dx, -dz))), elevation: r3(Math.atan2(y - eye.y, d) - player.pitch) }; };
+  return {
+    time: r3(time), state, wave, score, kills, shots, hits, enemies_left: alive.length + queue.length,
+    player: {
+      pos: [r3(player.pos.x), r3(player.y), r3(player.pos.z)], eye: [r3(eye.x), r3(eye.y), r3(eye.z)], vel: [r3(player.vel.x), r3(player.vy), r3(player.vel.z)],
+      yaw: r3(player.yaw), pitch: r3(player.pitch), hp: Math.max(0, Math.round(player.hp)), crouching: player.crouching, aiming: player.aiming, in_air: player.air,
+      inside: player.inside ? player.inside.name : null, weapon: cur, reloading: player.reload > 0, ready: player.cool <= 0 && !player.swap && !(player.reload > 0),
+      weapons: WEAPONS.map((w, i) => ({ id: w.id, ammo: inv[i].ammo, mag: w.mag, reserve: Number.isFinite(inv[i].reserve) ? inv[i].reserve : -1 })),
+    },
+    enemies: alive.map((e) => ({ id: e.id, type: e.type, hp: Math.round(e.hp), pos: [r3(e.pos.x), r3(e.pos.y), r3(e.pos.z)], head: [r3(e.headPos.x), r3(e.headPos.y), r3(e.headPos.z)],
+      ...rel(e.headPos, e.headPos.y), visible: clearLine(eye, e.headPos), mode: e.mode })).sort((a, b) => a.dist - b.dist),
+    pickups: tonics.map((t) => ({ kind: t.kind, pos: [r3(t.m.position.x), r3(t.m.position.y), r3(t.m.position.z)], ...rel(t.m.position, t.m.position.y) })).sort((a, b) => a.dist - b.dist),
+  };
+}
+function agentTake(stepped) { // any use of the interface makes this an agent's page: nothing from here on reaches the ledger
+  if (!agent.on) { agent.on = true; document.body.classList.add('agent'); if (document.pointerLockElement) document.exitPointerLock(); }
+  if (stepped) agent.api = true; // and once it is reset or stepped from outside, time is the caller's to advance
+}
+const loaded = new Promise((res) => { agent.loaded = res; });
+window.dustfall = {
+  version: 1,
+  ready: loaded,
+  // Start an episode. seed makes it repeatable; render: false stops drawing between steps (screenshot() still draws).
+  reset(o = {}) {
+    agentTake(true); agent.ended = false;
+    if (o.seed != null) rng = mulberry(Number(o.seed) || 0);
+    if (o.render != null) agent.render = !!o.render;
+    for (const k in keys) keys[k] = false;
+    resetGame(); time = 0; enemySeq = 0; state = 'play'; document.body.dataset.state = 'play'; if (gun) gun.visible = true;
+    sim(1 / 60); agent.last = { score, hp: player.hp, kills, hits, shots };
+    return observe();
+  },
+  // Advance the game by `ticks` sixtieths of a second with one action held throughout.
+  //   move [forward, right] each -1..1 · look [right, up] in radians, spread over the step · fire aim sprint jump crouch reload: booleans · weapon 0..2
+  step(a = {}, ticks = 6) {
+    agentTake(true);
+    const n = clamp(Math.round(ticks) || 1, 1, 600), mv = a.move || [0, 0], lk = a.look || [0, 0], cap = 12 * n / 60;
+    keys.KeyW = mv[0] > 0.3; keys.KeyS = mv[0] < -0.3; keys.KeyD = mv[1] > 0.3; keys.KeyA = mv[1] < -0.3; keys.ShiftLeft = !!a.sprint;
+    const dy = clamp(+lk[0] || 0, -cap, cap) / n, dp = clamp(+lk[1] || 0, -cap, cap) / n;
+    if (state === 'play') {
+      player.aiming = !!a.aim; if (a.crouch != null) player.crouching = !!a.crouch;
+      if (a.jump) player.jumpBuf = 0.14; if (a.reload) startReload();
+      if (Number.isInteger(a.weapon) && a.weapon >= 0 && a.weapon < WEAPONS.length && a.weapon !== cur && !player.swap) switchTo(a.weapon);
+    }
+    for (let i = 0; i < n && state === 'play'; i++) { player.yaw -= dy; player.pitch = clamp(player.pitch + dp, -1.45, 1.45); if (a.fire) fire(); sim(1 / 60); }
+    const b = agent.last || { score: 0, hp: 100, kills: 0, hits: 0, shots: 0 }, done = state !== 'play';
+    const info = { score_delta: score - b.score, damage_taken: Math.max(0, Math.round((b.hp - player.hp) * 10) / 10), kills_delta: kills - b.kills, hits_delta: hits - b.hits, shots_delta: shots - b.shots };
+    agent.last = { score, hp: player.hp, kills, hits, shots };
+    const died = done && !agent.ended; agent.ended = done;
+    return { observation: observe(), reward: info.score_delta / 100 - info.damage_taken / 10 - (died ? 10 : 0), done, info };
+  },
+  observe() { agentTake(); return observe(); },
+  // What never changes: solid boxes as [minX, maxX, minZ, maxZ, height], the rooms you can walk into, where you start.
+  map() {
+    agentTake();
+    return { start: [0, 0, 44], colliders: colliders.map((c) => [r3(c.minX), r3(c.maxX), r3(c.minZ), r3(c.maxZ), r3(c.h)]),
+      buildings: buildings.map((b) => ({ name: b.name, door: [r3(b.door.x), r3(b.door.z)], room: [r3(b.minX), r3(b.maxX), r3(b.minZ), r3(b.maxZ)] })) };
+  },
+  // The picture a player would see, as a data: URL.
+  screenshot(type = 'image/jpeg', quality = 0.8) { agentTake(); composer.render(); return canvas.toDataURL(type, quality); },
+};
 
 // ================================================================ main loop
 let lastTs = 0, slow = 0, quality = 3;
@@ -1654,7 +1759,8 @@ function frame(ts) {
   requestAnimationFrame(frame);
   const raw = Math.min((ts - (lastTs || ts)) / 1000, 0.5), dt = Math.min(raw, 0.05); lastTs = ts;
   if (!window.__noscale && quality > 0 && document.hasFocus()) { slow = raw > 0.03 ? slow + raw : Math.max(0, slow - raw * 2); if (slow > 2.5) { slow = 0; lowerQuality(); } }
-  if (!hold) sim(dt);
+  if (agent.api) { if (agent.render) composer.render(); return; } // stepped from outside: nothing moves on its own
+  if (agent.on && state === 'play') agentFrame(); else if (!hold) sim(dt);
   edgeLook(dt); tickMusic(dt); updateAmbience(dt);
   composer.render();
 }
@@ -1710,6 +1816,6 @@ Promise.all([parse(GLB), parse(RIG)]).then(([town, xbot]) => {
   buildTown(); buildNav(); setupGun(); resize(); drawHealth(); drawAmmo(); aimSun(player.pos);
   $('best').textContent = best() ? 'Best ' + best().toLocaleString() : '';
   $('start').disabled = false; $('start').textContent = 'Pin on the badge';
-  window.__ready = true;
+  window.__ready = true; agent.loaded(true);
   requestAnimationFrame(frame);
 }).catch((err) => { $('start').textContent = 'Could not load the town'; console.error(err); });
