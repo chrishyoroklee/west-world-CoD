@@ -12,6 +12,8 @@ import META from '../build/meta.json';
 import GLB from '../build/town.glb';
 import RIG from '../vendor/Xbot.glb';
 import * as SND from './sounds.js';
+import * as MUS from './music.js';
+import { initBoard, submitRun } from './board.js';
 
 const $ = (id) => document.getElementById(id);
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -107,7 +109,7 @@ scene.add(sky);
   scene.environmentIntensity = 1.1;
   pm.dispose();
 }
-scene.add(new THREE.HemisphereLight(0xd0d8f4, 0xd0a070, 0.85));
+const hemi = new THREE.HemisphereLight(0xd0d8f4, 0xd0a070, 0.85); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xffc48a, 4.8);
 sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096);
@@ -133,6 +135,12 @@ const colliders = [];
 const addCollider = (cx, cz, sx, sz, h) => colliders.push({ minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2, h });
 const T = {};
 let rotor = null;
+const buildings = [];
+function onBoards(x, z) { // indoors or on a boardwalk: wood underfoot
+  for (const b of buildings) if (Math.abs(z - b.z) < (b.maxZ - b.minZ) / 2 + 0.6 && (x - b.door.x) * b.side > -2.75 && (x - b.door.x) * b.side < b.maxX - b.minX + 0.6) return true;
+  return false;
+}
+function insideOf(x, z, pad = 0) { for (const b of buildings) if (x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) return b; return null; }
 
 function terrainH(x, z) {
   const d = Math.max(Math.abs(x) - ARENA.x - 6, Math.abs(z) - ARENA.z - 26, 0), k = smooth(0, 110, d);
@@ -199,10 +207,15 @@ function buildTown() {
   const west = ['Saloon', 'Store', 'Hotel'], east = ['Marshal', 'Bank', 'Gunsmith'];
   [-25, 0, 25].forEach((z, i) => {
     for (const [name, side] of [[west[i], -1], [east[i], 1]]) {
-      const m = META[name], cx = side * (FRONT + m.d / 2);
-      place(name, cx, z, side === -1 ? Math.PI / 2 : -Math.PI / 2, 1, 0);
-      addCollider(cx, z, m.d + 0.4, m.w + 0.5, m.h);
+      // the model's own frame has x across the frontage and y running back from the street door
+      const m = META[name], cx = side * (FRONT + m.d / 2), at = (bx, by, y = 0) => V(cx + side * by, y, z + side * bx);
+      const obj = place(name, cx, z, side === -1 ? Math.PI / 2 : -Math.PI / 2, 1, 0);
+      for (const [bx, by, sx, sy, h] of [...m.walls, ...m.solids]) { const p = at(bx, by); addCollider(p.x, p.z, sy, sx, h); }
       for (const pz of [-1, 1]) addCollider(side * (FRONT - 2.55), z + pz * (m.w / 2 + 0.15), 0.2, 0.2, 2.9); // porch corner posts
+      const L = obj.getObjectByName(name + 'DoorL'), R = obj.getObjectByName(name + 'DoorR');
+      if (!m.batwing) { L.rotation.y = 1.9; R.rotation.y = -1.9; } // ordinary doors stand open into the room
+      buildings.push({ name, side, z, cx, minX: cx - m.d / 2 + 0.25, maxX: cx + m.d / 2 - 0.25, minZ: z - m.w / 2 + 0.25, maxZ: z + m.w / 2 - 0.25, ceil: m.ceil,
+        door: V(side * FRONT, 0, z), leaves: m.batwing ? [L, R] : null, swing: 0, swingV: 0, lamps: m.lamps.map(([bx, by, y]) => at(bx, by, y)), loot: m.loot.map(([bx, by, y, kind]) => ({ p: at(bx, by, y), kind, item: null })) });
     }
   });
   place('Church', 0, -84, 0);
@@ -282,7 +295,7 @@ function buildTown() {
   for (let i = 0; i < N; i++) {
     let x, z, tries = 0;
     do { const r = Math.pow(Math.random(), 1.6) * 330 + 4, a = rand(0, 6.283); x = Math.cos(a) * r; z = Math.sin(a) * r * 1.2; tries++; }
-    while (tries < 20 && ((Math.abs(x) < 9.5 && Math.abs(z) < 200) || inCollider(x, z, 0.4)));
+    while (tries < 20 && ((Math.abs(x) < 9.5 && Math.abs(z) < 200) || inCollider(x, z, 0.4) || insideOf(x, z, 3)));
     const s = rand(0.35, 1.25) * (Math.random() < 0.12 ? 1.8 : 1);
     m4.compose(V(x, terrainH(x, z) - 0.03, z), q.setFromEuler(e.set(0, rand(0, 6.283), 0)), V(s * rand(0.9, 1.5), s, s * rand(0.9, 1.5)));
     brush.setMatrixAt(i, m4); brush.setColorAt(i, c.setHSL(rand(0.09, 0.2), rand(0.15, 0.4), rand(0.42, 0.7)));
@@ -353,7 +366,8 @@ function clearLine(from, to) {
 }
 
 // ================================================================ audio
-let actx = null, master = null, verb = null;
+let actx = null, master = null, verb = null, windG = null, windF = null;
+let mkbuf = null;
 const SB = {}; // rendered sample buffers, see sounds.js
 function initAudio() {
   if (actx) { actx.resume && actx.resume(); return; }
@@ -362,7 +376,7 @@ function initAudio() {
     const sr = actx.sampleRate, comp = actx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 5; comp.attack.value = 0.002; comp.release.value = 0.18; comp.connect(actx.destination);
     master = actx.createGain(); master.gain.value = 0.7; master.connect(comp);
-    const buf = (...chs) => { const b = actx.createBuffer(chs.length, chs[0].length, sr); chs.forEach((c, i) => b.getChannelData(i).set(c)); return b; };
+    const buf = mkbuf = (...chs) => { const b = actx.createBuffer(chs.length, chs[0].length, sr); chs.forEach((c, i) => b.getChannelData(i).set(c)); return b; };
     Object.assign(SB, {
       pistol: [buf(SND.gunshot(sr, SND.PISTOL)), buf(SND.gunshot(sr, SND.PISTOL_B))], rifle: [buf(SND.gunshot(sr, SND.RIFLE))], shotgun: [buf(SND.gunshot(sr, SND.SHOTGUN))],
       lever: buf(SND.lever(sr)), breech: buf(SND.breakOpen(sr)), shell: buf(SND.shellIn(sr)),
@@ -371,6 +385,9 @@ function initAudio() {
       dirt: buf(SND.thud(sr, SND.DIRT)), wood: buf(SND.thud(sr, SND.WOOD)), flesh: buf(SND.thud(sr, SND.FLESH)), bodyfall: buf(SND.thud(sr, SND.BODYFALL)),
       step: [SND.STEP, SND.STEP_B, SND.STEP_C].map((o) => buf(SND.thud(sr, o))), land: buf(SND.thud(sr, SND.LAND)), hurt: buf(SND.thud(sr, SND.HURT)),
       swing: buf(SND.whoosh(sr, SND.SWING)), cloth: buf(SND.whoosh(sr, SND.CLOTH)), bell: buf(SND.bell(sr)),
+      stepWood: [SND.STEP_WOOD, SND.STEP_WOOD_B].map((o) => buf(SND.thud(sr, o))), spur: buf(SND.spur(sr)), coins: buf(SND.coins(sr)), ammoBox: buf(SND.ammoBox(sr)), casing: buf(SND.casing(sr)), tick: buf(SND.tick(sr)),
+      hinge: [SND.HINGE, SND.HINGE_B].map((o) => buf(SND.creak(sr, o))), mill: buf(SND.creak(sr, SND.MILL)), grunt: [SND.GRUNT, SND.GRUNT_B].map((o) => buf(SND.voice(sr, o))), groan: [SND.GROAN, SND.GROAN_B].map((o) => buf(SND.voice(sr, o))),
+      hawk: buf(SND.hawk(sr)), heart: buf(SND.heartbeat(sr)), gust: buf(SND.whoosh(sr, SND.GUST)),
     });
     verb = actx.createConvolver(); verb.buffer = buf(SND.canyonIR(sr, 0), SND.canyonIR(sr, 1));
     const vg = actx.createGain(); vg.gain.value = 0.5; verb.connect(vg).connect(master);
@@ -378,9 +395,10 @@ function initAudio() {
     const nb = actx.createBuffer(1, sr * 4, sr), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     const src = actx.createBufferSource(); src.buffer = nb; src.loop = true;
     const f = actx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 380; f.Q.value = 0.4;
-    const g = actx.createGain(); g.gain.value = 0.08;
+    const g = actx.createGain(); g.gain.value = 0.08; windG = g; windF = f;
     const lfo = actx.createOscillator(), lg = actx.createGain(); lfo.frequency.value = 0.13; lg.gain.value = 0.04; lfo.connect(lg).connect(g.gain); lfo.start();
     src.connect(f).connect(g).connect(master); src.start();
+    initMusic(sr);
   } catch (e) { actx = null; }
 }
 function play(b, o = {}) {
@@ -392,7 +410,7 @@ function play(b, o = {}) {
   const g = actx.createGain(); g.gain.value = o.vol ?? 1; n.connect(g); n = g;
   if (o.pan && actx.createStereoPanner) { const p = actx.createStereoPanner(); p.pan.value = clamp(o.pan, -1, 1); n.connect(p); n = p; }
   n.connect(master);
-  if (o.wet && verb) { const w = actx.createGain(); w.gain.value = o.wet; n.connect(w).connect(verb); }
+  if (o.wet && verb) { const w = actx.createGain(); w.gain.value = o.wet * (1 - 0.6 * indoor); n.connect(w).connect(verb); } // four walls keep the canyon out
   s.start(t);
 }
 // where a world position sits in the stereo field and how the air treats it on the way to the listener
@@ -419,14 +437,74 @@ const sfx = {
   cockAt(p) { play(SB.cock, heard(p, { vol: 0.5, ref: 5 })); },
   dry() { play(SB.dry, { vol: 0.4 }); },
   load() { play(SB.load, { vol: 0.42 }); },
-  step(run) { play(SB.step, { vol: run ? 0.3 : 0.17, rate: run ? 1.08 : 1 }); },
-  stepAt(p) { play(SB.step, heard(p, { vol: 0.5, ref: 4 })); },
+  step(run, wood) { play(wood ? SB.stepWood : SB.step, { vol: (run ? 0.3 : 0.17) * (wood ? 1.2 : 1), rate: run ? 1.08 : 1 }); if (!player.crouching) play(SB.spur, { vol: run ? 0.07 : 0.04, delay: 0.03, rate: rand(0.9, 1.1) }); },
+  stepAt(p) { play(onBoards(p.x, p.z) ? SB.stepWood : SB.step, heard(p, { vol: 0.5, ref: 4 })); },
+  door(p) { play(SB.hinge, heard(p, { vol: 0.5, ref: 6 })); },
+  coins() { play(SB.coins, { vol: 0.45 }); },
+  ammo() { play(SB.ammoBox, { vol: 0.5 }); },
+  casing(n = 1) { for (let i = 0; i < n; i++) play(SB.casing, { vol: 0.15, delay: 0.28 + i * 0.09 + rand(0, 0.05), rate: rand(0.9, 1.15), pan: 0.3 }); },
+  grunt(p) { play(SB.grunt, heard(p, { vol: 0.8, ref: 10, rate: rand(0.9, 1.12) })); },
+  groan(p) { play(SB.groan, heard(p, { vol: 0.9, ref: 11, rate: rand(0.88, 1.1) })); },
   jump() { play(SB.cloth, { vol: 0.16 }); play(SB.step, { vol: 0.25, rate: 1.2 }); },
   land(hard) { play(SB.land, { vol: 0.3 + hard * 0.45 }); },
   pickup() { play(SB.clink, { vol: 0.35 }); },
   wave() { play(SB.bell, { vol: 0.3, wet: 0.6, lp: 3200 }); },
   swing() { play(SB.swing, { vol: 0.55 }); },
 };
+
+// ---- music: a step sequencer over buffers rendered from music.js; the arrangement follows the fight
+const MB = {}, MUSIC_VOL = 0.5, MGAIN = { nylon: 0.5, twang: 0.34, mute: 0.4, bass: 0.6, tack: 0.42, whistle: 0.4, snare: 0.38, tom: 0.5, shake: 0.2, tamb: 0.24, clop: 0.4, bell: 0.35 };
+const music = { on: (() => { try { return localStorage.getItem('dustfall.music') !== 'off'; } catch (e) { return true; } })(), bus: null, I: 0, S: 0, step: 0, next: 0, ready: false, todo: [], bar: [] };
+function initMusic(sr) {
+  music.bus = actx.createGain(); music.bus.gain.value = music.on ? MUSIC_VOL : 0; music.bus.connect(master);
+  const wet = actx.createGain(); wet.gain.value = 0.2; music.bus.connect(wet).connect(verb);
+  const seen = new Set(['bell']);
+  const want = (e) => { const k = MUS.key(e); if (seen.has(k)) return; seen.add(k); music.todo.push(() => { MB[k] = mkbuf(MUS.render(sr, e.inst, e.midi, e.dur)); }); };
+  for (let b = 0; b < MUS.BARS; b++) MUS.events(b).forEach(want);
+  for (const k in MUS.STINGS) for (const [, inst, midi] of MUS.STINGS[k]) want({ inst, midi, dur: 4 });
+}
+function note(k, when, vol, rate = 1) {
+  const b = k === 'bell' ? SB.bell : MB[k]; if (!b) return;
+  const src = actx.createBufferSource(), g = actx.createGain(); src.buffer = b; src.playbackRate.value = rate; g.gain.value = vol; src.connect(g).connect(music.bus); src.start(when);
+}
+function tickMusic(dt) {
+  if (!actx || !music.bus || actx.state !== 'running') return;
+  if (!music.ready) { // the instruments are rendered a few at a time so the first seconds of play do not stutter
+    const t0 = performance.now(); while (music.todo.length && performance.now() - t0 < 4) music.todo.shift()();
+    if (!music.todo.length) { music.ready = true; music.next = actx.currentTime + 0.4; music.step = 0; }
+    return;
+  }
+  const fight = state === 'play' && enemies.some((e) => !e.dead) ? 1 : 0, sal = state === 'play' && player.inside && player.inside.name === 'Saloon' ? 1 : 0;
+  music.I += (fight - music.I) * (1 - Math.exp(-dt * (fight ? 0.8 : 0.3))); music.S += (sal - music.S) * (1 - Math.exp(-dt * 1.2));
+  if (music.next < actx.currentTime - 0.05) music.next = actx.currentTime + 0.05;
+  const I = music.I, S = music.S, mix = { calm: (1 - 0.75 * I) * (1 - 0.8 * S), lead: (1 - I) * (1 - S), fight: I * 0.72 * (1 - 0.5 * S), saloon: S * (1 - 0.6 * I) };
+  while (music.next < actx.currentTime + 0.3) {
+    const st = music.step % 16;
+    if (st === 0) music.bar = MUS.events(Math.floor(music.step / 16));
+    for (const e of music.bar) if (e.step === st) { const g = mix[e.layer] * e.vel * MGAIN[e.inst]; if (g > 0.012) note(MUS.key(e), music.next + (e.inst === 'nylon' || e.inst === 'tack' ? rand(0, 0.009) : 0), g, e.inst === 'bell' ? 0.749 : 1); }
+    music.next += MUS.STEP_SEC; music.step = (music.step + 1) % (16 * MUS.BARS);
+  }
+}
+function sting(name) { if (!music.ready) return; const t = actx.currentTime + 0.05; for (const [at, inst, midi, v] of MUS.STINGS[name]) note(`${inst}:${midi}`, t + at, v * MGAIN[inst] * 1.3); }
+function toggleMusic() {
+  music.on = !music.on; try { localStorage.setItem('dustfall.music', music.on ? 'on' : 'off'); } catch (e) { /* storage unavailable */ }
+  if (music.bus) music.bus.gain.setTargetAtTime(music.on ? MUSIC_VOL : 0, actx.currentTime, 0.15);
+  feed(music.on ? 'Music on' : 'Music off');
+}
+// ---- the place itself: birds, the windmill, a clock indoors, your own pulse
+let hawkT = 14, millT = 2, tickT = 0, tock = false, heartT = 0, gustT = 9;
+function updateAmbience(dt) {
+  if (!actx) return;
+  if (windG) { windG.gain.value = 0.08 * (1 - 0.7 * indoor); windF.frequency.value = 380 - 170 * indoor; }
+  if (state !== 'play') return;
+  const b = player.inside;
+  if ((hawkT -= dt) <= 0) { hawkT = rand(28, 70); if (!b) play(SB.hawk, { vol: rand(0.1, 0.2), pan: rand(-0.8, 0.8), wet: 0.6, lp: 6500, rate: rand(0.92, 1.05) }); }
+  if ((gustT -= dt) <= 0) { gustT = rand(12, 26); play(SB.gust, { vol: 0.14 * (1 - 0.7 * indoor), pan: rand(-0.6, 0.6), rate: rand(0.8, 1.1) }); }
+  if ((millT -= dt) <= 0) { millT = rand(2.7, 3.3); if (Math.hypot(player.pos.x - 23, player.pos.z - 43) < 45) play(SB.mill, heard(_ear2.set(23, 8, 43), { vol: 0.45, ref: 8 })); }
+  if (b && b.name !== 'Saloon' && b.name !== 'Gunsmith' && (tickT -= dt) <= 0) { tickT = 1; tock = !tock; play(SB.tick, { vol: 0.1, rate: tock ? 1 : 0.84 }); }
+  if (player.hp < 35 && (heartT -= dt) <= 0) { heartT = 0.6 + player.hp * 0.012; play(SB.heart, { vol: 0.3 + 0.4 * (1 - player.hp / 35) }); }
+}
+const _ear2 = V(0, 0, 0);
 
 // ================================================================ effects
 const softTex = canvasTex(64, 64, (g) => { const r = g.createRadialGradient(32, 32, 0, 32, 32, 32); r.addColorStop(0, 'rgba(255,255,255,1)'); r.addColorStop(0.4, 'rgba(255,255,255,.5)'); r.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = r; g.fillRect(0, 0, 64, 64); });
@@ -707,7 +785,7 @@ function fire() {
 function startReload() {
   const st = inv[cur];
   if (player.reload > 0 || st.ammo >= W.mag || st.reserve <= 0 || state !== 'play' || player.swap || player.cycle > 0) return;
-  player.reload = W.reloadStart; if (W.id === 'shotgun') sfx.breech();
+  player.reload = W.reloadStart; if (W.id === 'shotgun') { sfx.breech(); sfx.casing(W.mag - inv[cur].ammo); }
 }
 
 let dmgTimer = 0;
@@ -749,8 +827,10 @@ function updatePlayer(dt) {
     if (ed < min && ed > 1e-4) { player.pos.x += (ex / ed) * (min - ed); player.pos.z += (ez / ed) * (min - ed); }
   }
   const ground = groundAt(player.pos.x, player.pos.z, player.y);
+  player.inside = insideOf(player.pos.x, player.pos.z, 0.1);
   if (player.air) {
     player.vy -= GRAV * dt; player.y += player.vy * dt;
+    if (player.inside && player.vy > 0 && player.y + player.eye > player.inside.ceil - 0.22) { player.y = player.inside.ceil - 0.22 - player.eye; player.vy = 0; } // head against the ceiling
     if (player.y <= ground && player.vy <= 0) {
       const hard = clamp(-player.vy / 9, 0, 1);
       player.y = ground; player.air = false; player.vy = 0; player.land = Math.max(player.land, hard); sfx.land(hard);
@@ -762,7 +842,7 @@ function updatePlayer(dt) {
   const speed = Math.hypot(player.vel.x, player.vel.z);
   if (!player.air) {
     player.bob += speed * dt * (player.crouching ? 2.6 : 1.9);
-    if (speed > 1.2 && Math.floor(player.bob / Math.PI) !== stepPhase) { stepPhase = Math.floor(player.bob / Math.PI); sfx.step(sprint); }
+    if (speed > 1.2 && Math.floor(player.bob / Math.PI) !== stepPhase) { stepPhase = Math.floor(player.bob / Math.PI); sfx.step(sprint, onBoards(player.pos.x, player.pos.z)); }
   }
   player.cool -= dt;
   // changing guns: the one in hand drops out of view, the next comes up
@@ -773,7 +853,7 @@ function updatePlayer(dt) {
     if (s.t >= 0.46) { player.swap = null; player.swapK = 0; player.cool = Math.max(player.cool, 0.05); }
   }
   if (player.cockT > 0 && (player.cockT -= dt) <= 0 && inv[0].ammo > 0 && cur === 0) { sfx.cock(); player.hammerTo = 1; player.spinTo += Math.PI / 3; } // thumb the hammer back for the next round
-  if (player.cycle > 0) { const c0 = player.cycle; player.cycle -= dt; if (c0 > 0.48 && player.cycle <= 0.48) sfx.lever(); } // work the lever
+  if (player.cycle > 0) { const c0 = player.cycle; player.cycle -= dt; if (c0 > 0.48 && player.cycle <= 0.48) { sfx.lever(); sfx.casing(); } } // work the lever
   if (player.reload > 0) {
     player.reload -= dt;
     if (player.reload <= 0 && st.ammo < W.mag && st.reserve > 0) {
@@ -940,7 +1020,7 @@ function walkClear(ax, az, bx, bz) {
   return true;
 }
 function buildNav() {
-  nav.walls = colliders.filter((c) => c.h > 1.3 && Math.min(c.maxX - c.minX, c.maxZ - c.minZ) > 0.9);
+  nav.walls = colliders.filter((c) => c.h > 1.3 && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) > 0.9);
   for (const c of colliders) c.thin = c.h <= 1.0 && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) <= 0.9; // crates and barrels: a rifle round goes through
   nav.covers = colliders.filter((c) => c.h >= 0.6 && c.h <= 1.2 && Math.min(c.maxX - c.minX, c.maxZ - c.minZ) > 0.6 && Math.max(c.maxX - c.minX, c.maxZ - c.minZ) < 3)
     .map((c) => ({ c, x: (c.minX + c.maxX) / 2, z: (c.minZ + c.maxZ) / 2, hx: (c.maxX - c.minX) / 2, hz: (c.maxZ - c.minZ) / 2, by: null }));
@@ -948,6 +1028,7 @@ function buildNav() {
   for (const z of zs) { pts.push([0, z], [-27, z], [27, z]); }
   for (const s of [-1, 1]) for (const z of [-12.5, 12.5, -37.5, 37.5, -50, 50]) pts.push([s * 15, z], [s * 21, z]);
   for (const s of [-1, 1]) for (const z of zs) pts.push([s * 7, z]);
+  for (const b of buildings) pts.push([b.door.x + b.side * 1.1, b.z], [b.cx, b.z]); // just inside each door, and the middle of the room
   nav.nodes = pts.filter(([x, z]) => !inCollider(x, z, 0.7)).map(([x, z]) => ({ x, z }));
   nav.adj = nav.nodes.map((a) => nav.nodes.map((b) => (a !== b && walkClear(a.x, a.z, b.x, b.z) ? Math.hypot(a.x - b.x, a.z - b.z) : 0)));
 }
@@ -1086,6 +1167,7 @@ class Enemy {
   damage(dmg, zone, at, dir, wpn) {
     this.hp -= zone === 'head' ? 1e4 : dmg * (zone === 'torso' ? 1 : zone === 'arm' ? 0.55 : 0.6);
     sfx.flesh(at); bloodPuff(at, dir); this.supp = 1;
+    if (zone !== 'head') { if (this.hp - dmg * 0.55 > 0) sfx.grunt(this.pos); else sfx.groan(this.pos); }
     const ry = this.root.rotation.y;
     this.flinch = 0.32; this.flinchSide = clamp((dir.x * Math.cos(ry) - dir.z * Math.sin(ry)) * 2 + rand(-0.3, 0.3), -1, 1);
     if (this.hp <= 0) return this.die(zone, dir, wpn);
@@ -1139,7 +1221,7 @@ class Enemy {
     this.pos.addScaledVector(this.kv, dt); this.kv.multiplyScalar(Math.exp(-dt * 5)); resolveCircle(this.pos, 0.3);
     this.root.position.set(this.pos.x, fall * 0.12 * this.scale - Math.max(0, t - 11) * 0.2, this.pos.z);
     if (t > 1.4 && t < 11) { // and the dust darkens under them
-      if (!this.pool) { this.root.updateMatrixWorld(true); _c.setFromMatrixPosition(b.spine.matrixWorld); this.pool = new THREE.Mesh(poolGeo, poolMat); this.pool.position.set(_c.x + rand(-0.12, 0.12), 0.018, _c.z + rand(-0.12, 0.12)); this.pool.rotation.y = rand(0, 6); this.pool.renderOrder = 2; this.pool.layers.set(FX); scene.add(this.pool); }
+      if (!this.pool) { this.root.updateMatrixWorld(true); _c.setFromMatrixPosition(b.spine.matrixWorld); this.pool = new THREE.Mesh(poolGeo, poolMat); this.pool.position.set(_c.x + rand(-0.12, 0.12), 0.045, _c.z + rand(-0.12, 0.12)); this.pool.rotation.y = rand(0, 6); this.pool.renderOrder = 2; this.pool.layers.set(FX); scene.add(this.pool); }
       this.pool.scale.setScalar(0.15 + 0.5 * (1 - Math.exp(-(t - 1.4) / 3)));
     } else if (this.pool && t >= 11) this.pool.position.y -= dt * 0.02;
     const q = this.root.quaternion, w = Math.min(1, buckle * 1.2);
@@ -1309,6 +1391,43 @@ class Enemy {
   }
 }
 
+// lamp light and the eye's adjustment indoors; the saloon's doors
+const lampLights = [0, 1, 2].map(() => { const l = new THREE.PointLight(0xffb870, 0, 12, 1.5); scene.add(l); return l; });
+let indoor = 0;
+function updateBuildings(dt) {
+  const cp = camera.position, inB = insideOf(cp.x, cp.z, 0.1);
+  indoor += ((inB ? 1 : 0) - indoor) * (1 - Math.exp(-dt * 2.5));
+  hemi.intensity = 0.85 * (1 - 0.62 * indoor); scene.environmentIntensity = 1.1 * (1 - 0.66 * indoor);
+  let near = null, nd = Infinity;
+  for (const b of buildings) { const d = Math.hypot(b.cx - cp.x, b.z - cp.z); if (d < nd) { nd = d; near = b; } }
+  lampLights.forEach((l, i) => { // three lights serve whichever building is nearest
+    const p = near && near.lamps[i];
+    if (p) { l.position.set(p.x, p.y - 0.2, p.z); l.intensity = LAMP_POWER * clamp(1.5 - nd / 24, 0, 1) * (0.93 + 0.07 * Math.sin(time * 9 + i * 2.1) * Math.sin(time * 5.3 + i)); } else l.intensity = 0;
+  });
+  for (const b of buildings) {
+    if (!b.leaves) continue;
+    let push = 0;
+    const feel = (body, x, z) => { // a body in the doorway shoves the leaves the way it is going
+      const sd = (x - b.door.x) * b.side;
+      if (Math.abs(z - b.z) < 0.85 && Math.abs(sd) < 0.8) {
+        const d = sd - (body.doorS ?? sd); if (Math.abs(d) > 1e-4) body.doorDir = Math.sign(d);
+        const a = (body.doorDir || 0) * 1.35 * (1 - Math.abs(sd) / 0.8); if (Math.abs(a) > Math.abs(push)) push = a;
+      }
+      body.doorS = sd;
+    };
+    if (state === 'play') { feel(player, player.pos.x, player.pos.z); for (const e of enemies) if (!e.dead) feel(e, e.pos.x, e.pos.z); }
+    if (Math.abs(push) > Math.abs(b.swing) && push * b.swing >= 0) {
+      if (Math.abs(b.swing) < 0.12 && Math.abs(push) > 0.25) sfx.door(b.door);
+      b.swing += (push - b.swing) * Math.min(1, dt * 16); b.swingV = 0;
+    } else { b.swingV += (-34 * b.swing - 1.6 * b.swingV) * dt; b.swing += b.swingV * dt; }
+    b.leaves[0].rotation.y = b.swing; b.leaves[1].rotation.y = -b.swing;
+  }
+}
+const LAMP_POWER = 16;
+function restock() { // every loop the town is reset, and so is what lies on its counters
+  for (const b of buildings) for (const sp of b.loot) if (!sp.item) spawnTonic(sp.p, sp.kind, sp, b);
+}
+
 // repair tonic: a brown glass bottle
 const tonics = [];
 const poolGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2), poolMat = new THREE.MeshBasicMaterial({ color: 0x340403, transparent: true, opacity: 0.82, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
@@ -1316,14 +1435,17 @@ const ammoGeo = new THREE.BoxGeometry(0.17, 0.09, 0.11).translate(0, 0.045, 0), 
 const tonicGeo = new THREE.CylinderGeometry(0.05, 0.06, 0.2, 10).translate(0, 0.1, 0);
 const tonicNeck = new THREE.CylinderGeometry(0.02, 0.03, 0.09, 8).translate(0, 0.24, 0);
 const tonicMat = new THREE.MeshStandardMaterial({ color: 0x3a1c08, roughness: 0.1, metalness: 0.3, emissive: 0x402008, emissiveIntensity: 0.6 });
-function spawnTonic(p, kind = 'tonic') {
+const cashGeo = new THREE.SphereGeometry(0.13, 10, 8).scale(1, 0.85, 1).translate(0, 0.11, 0), cashNeck = new THREE.CylinderGeometry(0.05, 0.035, 0.08, 8).translate(0, 0.24, 0), cashMat = new THREE.MeshStandardMaterial({ color: 0xb9a57c, roughness: 1 });
+function spawnTonic(p, kind = 'tonic', spot = null, building = null) {
   const g = new THREE.Group();
+  if (kind === 'cash') g.add(new THREE.Mesh(cashGeo, cashMat), new THREE.Mesh(cashNeck, cashMat)); else
   if (kind === 'ammo') { const lid = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.012, 0.09), ammoLid); lid.position.y = 0.095; g.add(new THREE.Mesh(ammoGeo, ammoMat), lid); g.rotation.y = rand(0, 6); } // a box of cartridges
   else g.add(new THREE.Mesh(tonicGeo, tonicMat), new THREE.Mesh(tonicNeck, tonicMat));
-  const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: kind === 'ammo' ? 0xfff0c8 : 0xffd9a0, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTex, color: kind === 'ammo' ? 0xfff0c8 : kind === 'cash' ? 0xd8ffb0 : 0xffd9a0, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending }));
   h.scale.setScalar(0.9); h.position.y = 0.15; h.layers.set(FX); g.add(h);
-  g.children[0].castShadow = true; g.position.set(p.x + rand(-0.5, 0.5), 0, p.z + rand(-0.5, 0.5)); scene.add(g);
-  tonics.push({ m: g, h, life: 30, kind });
+  g.children[0].castShadow = true; scene.add(g);
+  if (spot) { g.position.copy(p); spot.item = g; } else g.position.set(p.x + rand(-0.5, 0.5), 0, p.z + rand(-0.5, 0.5));
+  tonics.push({ m: g, h, life: spot ? Infinity : 30, kind, spot, building });
 }
 function addAmmo(rifle, shells) {
   const r = Math.min(rifle, WEAPONS[1].max - inv[1].reserve), sh = Math.min(shells, WEAPONS[2].max - inv[2].reserve);
@@ -1336,12 +1458,13 @@ function updateTonics(dt) {
   for (let i = tonics.length - 1; i >= 0; i--) {
     const t = tonics[i]; t.life -= dt; t.h.material.opacity = 0.35 + 0.2 * Math.sin(time * 4);
     t.m.visible = t.life > 4 || Math.sin(time * 14) > 0;
-    const near = Math.hypot(t.m.position.x - player.pos.x, t.m.position.z - player.pos.z) < 1.3;
+    const near = Math.hypot(t.m.position.x - player.pos.x, t.m.position.z - player.pos.z) < 1.3 && (!t.building || player.inside === t.building); // not through a wall
     if (near && state === 'play') {
-      if (t.kind === 'ammo') { if (addAmmo(5, 3)) { play(SB.load, { vol: 0.5 }); t.life = 0; } }
+      if (t.kind === 'ammo') { if (addAmmo(5, 3)) { sfx.ammo(); t.life = 0; } }
+      else if (t.kind === 'cash') { const v = 250 + 50 * wave; score += v; $('score').textContent = score.toLocaleString(); sfx.coins(); feed(`Bank roll +${v}`); t.life = 0; }
       else if (player.hp < 100) { player.hp = Math.min(100, player.hp + 30); drawHealth(); sfx.pickup(); feed('Tonic +30'); t.life = 0; }
     }
-    if (t.life <= 0) { scene.remove(t.m); tonics.splice(i, 1); }
+    if (t.life <= 0) { scene.remove(t.m); if (t.spot) t.spot.item = null; tonics.splice(i, 1); }
   }
 }
 
@@ -1370,10 +1493,10 @@ function startWave() {
   for (let i = 0; i < Math.floor((wave - 1) / 2); i++) queue.push('rifleman');
   for (let i = 0; i < Math.floor(wave / 3); i++) queue.push('scatter');
   queue.sort(() => Math.random() - 0.5);
-  spawnT = 1.5;
+  spawnT = 1.5; restock();
   $('wave').textContent = String(wave).padStart(2, '0');
   banner(`Loop ${wave}`, wave === 1 ? 'They are off script. Use the cover; they will' : wave === 2 ? 'Bruisers close the distance. Keep moving' : wave === 3 ? 'A glint means a rifle is on you. Break the line' : wave === 4 ? 'Scatterguns. Do not let them get close' : 'Hold the street');
-  sfx.wave();
+  sfx.wave(); sting('wave');
 }
 function updateWaves(dt) {
   const alive = enemies.reduce((n, e) => n + (e.dead ? 0 : 1), 0);
@@ -1381,7 +1504,7 @@ function updateWaves(dt) {
     spawnT -= dt;
     if (spawnT <= 0 && alive < 5 + Math.min(wave, 5)) { const [x, z] = spawnPoint(); enemies.push(new Enemy(queue.pop(), x, z)); spawnT = Math.max(0.6, 1.5 - wave * 0.08); }
   } else if (alive === 0) {
-    if (restT <= 0) { restT = 5; if (wave > 0) { banner('Street quiet', 'For now'); player.hp = Math.min(100, player.hp + 20); drawHealth(); addAmmo(6, 3); } }
+    if (restT <= 0) { restT = 5; if (wave > 0) { banner('Street quiet', 'For now'); sting('clear'); player.hp = Math.min(100, player.hp + 20); drawHealth(); addAmmo(6, 3); } }
     restT -= dt; if (restT <= 0) startWave();
   }
   $('left').textContent = alive + queue.length;
@@ -1407,7 +1530,7 @@ function best() { try { return +localStorage.getItem('dustfall.best') || 0; } ca
 function saveBest(v) { try { localStorage.setItem('dustfall.best', String(v)); } catch (e) { /* storage unavailable */ } }
 function resetGame() {
   for (const e of enemies) e.remove(); enemies.length = 0; tokens.clear(); for (const c of nav.covers) c.by = null;
-  for (const t of tonics) scene.remove(t.m); tonics.length = 0;
+  for (const t of tonics) { scene.remove(t.m); if (t.spot) t.spot.item = null; } tonics.length = 0;
   Object.assign(player, { hp: 100, cycle: 0, open: 0, swap: null, swapK: 0, reload: 0, cool: 0, kick: 0, yaw: 0, pitch: 0, ads: 0, aiming: false, y: 0, vy: 0, air: false, jumpBuf: 0, land: 0, crouching: false, crouch: 0, recoil: 0, recoilTo: 0, bloom: 0, hammer: 1, hammerTo: 1, cockT: 0, lastHit: -99, supp: 0 });
   player.pos.set(0, 0, 44); player.vel.set(0, 0, 0);
   wave = 0; score = 0; combo = 1; kills = 0; shots = 0; hits = 0; queue = []; restT = 2.5;
@@ -1424,13 +1547,15 @@ function begin() { initAudio(); resetGame(); state = 'play'; document.body.datas
 function resume() { initAudio(); state = 'play'; document.body.dataset.state = 'play'; lock(); }
 function pause() { if (state !== 'play') return; state = 'pause'; document.body.dataset.state = 'pause'; player.aiming = false; if (actx && actx.suspend) actx.suspend(); }
 function gameOver() {
-  state = 'over'; document.body.dataset.state = 'over';
+  state = 'over'; document.body.dataset.state = 'over'; sting('over');
   if (document.pointerLockElement) document.exitPointerLock();
   const b = best(), isBest = score > b; if (isBest) saveBest(score);
   $('final-score').textContent = score.toLocaleString(); $('final-wave').textContent = wave; $('final-kills').textContent = kills;
   $('final-acc').textContent = shots ? Math.round((hits / shots) * 100) + '%' : '0%';
   $('final-best').textContent = isBest ? 'New best' : 'Best ' + b.toLocaleString();
+  submitRun({ score, wave, kills, acc: shots ? Math.round((hits / shots) * 100) : 0 });
 }
+initBoard();
 $('start').addEventListener('click', begin);
 $('again').addEventListener('click', begin);
 $('resume').addEventListener('click', resume);
@@ -1457,6 +1582,7 @@ window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (state === 'play') {
     if (e.code === 'KeyR') startReload();
+    if (e.code === 'KeyM' && !e.repeat) toggleMusic();
     if (e.code === 'KeyF' && !e.repeat) fire();
     if (/^Digit[123]$/.test(e.code)) switchTo(+e.code[5] - 1);
     if (e.code === 'Space' && !e.repeat) player.jumpBuf = 0.14;
@@ -1482,6 +1608,7 @@ function frame(ts) {
   const raw = Math.min((ts - (lastTs || ts)) / 1000, 0.5), dt = Math.min(raw, 0.05); lastTs = ts;
   if (!window.__noscale && quality > 0 && document.hasFocus()) { slow = raw > 0.03 ? slow + raw : Math.max(0, slow - raw * 2); if (slow > 2.5) { slow = 0; lowerQuality(); } }
   if (!hold) sim(dt);
+  tickMusic(dt); updateAmbience(dt);
   composer.render();
 }
 let hold = false;
@@ -1496,7 +1623,7 @@ function sim(dt) {
   }
   if (state !== 'pause') {
     for (let i = enemies.length - 1; i >= 0; i--) if (state === 'play' || enemies[i].dead) { if (!enemies[i].update(dt)) { enemies[i].remove(); enemies.splice(i, 1); } }
-    updateBullets(dt); updateTonics(dt); sparks.update(dt); updatePuffs(dt); updateFlashes(dt);
+    updateBullets(dt); updateBuildings(dt); updateTonics(dt); sparks.update(dt); updatePuffs(dt); updateFlashes(dt);
     for (let i = streaks.length - 1; i >= 0; i--) { const s = streaks[i]; s.life -= dt; if (s.life <= 0) { scene.remove(s.m); s.m.material.dispose(); streaks.splice(i, 1); } }
     if (rotor) rotor.rotation.z -= dt * 2.2;
     const dp = dust.geometry.attributes.position;

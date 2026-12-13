@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dustfall</title>
-<meta name="claude:search" content="Dustfall is a first-person 3D western shooter set in a frontier theme-park town where the android townsfolk have gone off script. You play the marshal holding the main street with a six-shot revolver against waves of android gunhands, bruisers and riflemen. Golden-hour desert, weathered wooden storefronts, a church and windmill, with models and textures built in Blender. Also: wave survival FPS, sci-fi western, robot cowboy shootout.">
+<meta name="claude:search" content="Dustfall is a first-person 3D western shooter set in a frontier theme-park town where the android townsfolk have gone off script. You play the marshal holding the main street with a revolver, lever rifle and coach gun against waves of android gunhands, walking in and out of the saloon, bank and stores, with a western guitar score and a leaderboard of best bounties. Golden-hour desert, weathered wooden storefronts, a church and windmill, built in Blender. Also: wave survival FPS, sci-fi western, robot cowboy shootout.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Barlow+Condensed:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -89,6 +89,26 @@ button:hover { background: var(--lamp); }
 button:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; }
 button:disabled { opacity: .55; cursor: progress; }
 .note { font-size: 15px; color: var(--dust); }
+.tabs { display: flex; gap: 22px; border-bottom: 1px solid rgba(239,230,214,.18); }
+.tabs button { background: none; color: var(--dust); padding: 0 0 9px; font-size: 14px; letter-spacing: .22em; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button:hover { background: none; color: var(--bone); }
+.tabs button[aria-selected="true"] { color: var(--bone); border-bottom-color: var(--lamp); }
+.panel { display: flex; flex-direction: column; gap: 18px; }
+.panel[hidden] { display: none; }
+.lb { list-style: none; padding: 0; display: flex; flex-direction: column; font-size: 17px; font-variant-numeric: tabular-nums; }
+.lb li { display: grid; grid-template-columns: 2.2ch minmax(0, 1fr) auto 8ch; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid rgba(239,230,214,.1); }
+.lb li:last-child { border-bottom: 0; }
+.lb .lb-rank { color: var(--dust); }
+.lb .lb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb .lb-wave { color: var(--dust); font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+.lb .lb-score { text-align: right; font-weight: 500; }
+.lb li.me .lb-name, .lb li.me .lb-score { color: var(--lamp); }
+.lb li.gap { border-top: 1px dashed rgba(239,230,214,.3); }
+.lb li.lb-empty { display: block; color: var(--dust); font-size: 16px; border: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field input { font: 500 18px/1 var(--font-body); letter-spacing: .06em; color: var(--bone); background: rgba(239,230,214,.07); border: 1px solid rgba(239,230,214,.3); padding: 10px 12px; width: min(260px, 100%); user-select: text; -webkit-user-select: text; }
+.field input:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+.field input::placeholder { color: rgba(185,167,142,.6); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
@@ -109,6 +129,8 @@ button:disabled { opacity: .55; cursor: progress; }
 
 <section class="card" id="menu">
   <h1>Dustfall</h1>
+  <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="brief" aria-selected="true">Briefing</button><button type="button" role="tab" data-tab="ledger" aria-selected="false">Ledger</button></div>
+  <div class="panel" data-panel="brief">
   <p>Mercy Flats runs on a script: the same sunrise, the same card game, the same gunfight at noon. This evening the townsfolk stopped reading their lines. They look like anyone you would meet on the boardwalk, they shoot like they mean it, and they know to keep their heads down. You are the marshal. Hold the street.</p>
   <dl>
     <dt>W A S D</dt><dd>Walk. Hold Shift to run</dd>
@@ -118,9 +140,16 @@ button:disabled { opacity: .55; cursor: progress; }
     <dt>1 2 3 or wheel</dt><dd>Revolver, lever rifle, coach gun. Rifle rounds and shells are scarce</dd>
     <dt>Right mouse or Q</dt><dd>Aim down the sights. From the hip the shot wanders</dd>
     <dt>R</dt><dd>Reload, one round at a time</dd>
+    <dt>M</dt><dd>Music on or off</dd>
     <dt>P / Esc</dt><dd>Pause</dd>
   </dl>
-  <p class="note">A round in the head or chest drops them; arms and legs only slow them down. They miss more when you keep moving, stay low, or put rounds past their ears. A rifle shoots through crates and barrels, theirs and yours. Needs a keyboard and mouse; sound on is better.</p>
+  <p class="note">A round in the head or chest drops them; arms and legs only slow them down. They miss more when you keep moving, stay low, or put rounds past their ears. A rifle shoots through crates and barrels, theirs and yours. Every door on the street is open: there is tonic behind the bar, cartridges at the gunsmith and cash in the bank, restocked each loop, and they will follow you in. Needs a keyboard and mouse; sound on is better.</p>
+  </div>
+  <div class="panel" data-panel="ledger" hidden>
+    <p class="note" id="who"></p>
+    <label class="field"><span class="label">Name on the ledger</span><input id="handle" type="text" autocomplete="off" spellcheck="false" placeholder="Drifter"></label>
+    <div><span class="label" id="lb-title-menu">The ledger</span><ol class="lb" id="lb-menu"></ol></div>
+  </div>
   <div class="row"><button id="start" disabled>Loading the town</button><span class="note" id="best"></span></div>
 </section>
 
@@ -138,6 +167,7 @@ button:disabled { opacity: .55; cursor: progress; }
     <div><span class="label">Decommissioned</span><b id="final-kills">0</b></div>
     <div><span class="label">Accuracy</span><b id="final-acc">0%</b></div>
   </div>
+  <div><span class="label" id="lb-title-over">The ledger</span><ol class="lb" id="lb-over"></ol><p class="note" id="lb-note"></p></div>
   <div class="row"><button id="again">Ride again</button></div>
 </section>
 

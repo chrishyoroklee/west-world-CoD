@@ -128,3 +128,63 @@ export const SHOTGUN = { len: 1.6, seed: 61, crack: 0.9, body: 1.4, boom: 1.6, b
 export const lever = (sr) => clicks(sr, 0.42, [[0, [1120, 2050, 3400], 0.012, 1, 1.0], [0.05, [520, 1300], 0.02, 0.6, 0.4], [0.2, [1420, 2600, 4300], 0.01, 1, 1.1], [0.245, [760, 1850], 0.016, 0.7, 0.5]], 12);
 export const breakOpen = (sr) => clicks(sr, 0.22, [[0, [410, 980, 1900], 0.03, 1, 0.7], [0.03, [2300, 3900], 0.006, 0.4, 0.8]], 13);
 export const shellIn = (sr) => clicks(sr, 0.2, [[0, [300, 720, 1500], 0.022, 1, 0.5], [0.06, [2100], 0.006, 0.3, 0.5]], 14);
+
+// ---- the town and the people in it
+export const STEP_WOOD = { len: 0.2, seed: 41, lp: 600, tau: 0.016, hp: 1900, grit: 0.35, gtau: 0.012, tones: [[142, 1.1, 0.05], [310, 0.5, 0.03]], attack: 0.003 };   // a boot heel on boards
+export const STEP_WOOD_B = { ...STEP_WOOD, seed: 42, tones: [[128, 1.1, 0.055], [268, 0.5, 0.03], [590, 0.2, 0.02]] };
+export const spur = (sr) => clicks(sr, 0.14, [[0, [4300, 6100, 7900], 0.02, 0.7, 0.1], [0.035, [4700, 6800], 0.025, 1, 0.1]], 43);
+export const coins = (sr) => clicks(sr, 0.5, [[0, [3900, 5600, 8100], 0.04, 1, 0.15], [0.07, [4400, 6300], 0.035, 0.8, 0.1], [0.13, [3600, 5200, 7400], 0.05, 0.9, 0.1], [0.22, [4900, 7000], 0.04, 0.6, 0.1]], 44);
+export const ammoBox = (sr) => clicks(sr, 0.3, [[0, [900, 2100], 0.012, 0.8, 0.9], [0.05, [3300, 5100], 0.01, 0.6, 0.4], [0.09, [3600, 5600], 0.012, 0.7, 0.4], [0.15, [1200, 2500], 0.014, 0.6, 0.7]], 45);
+export const casing = (sr) => clicks(sr, 0.5, [[0, [5200, 7300, 9100], 0.03, 1, 0.1], [0.14, [5500, 7700], 0.025, 0.55, 0.05], [0.23, [5300, 7400], 0.02, 0.3, 0.05]], 46);   // brass on hard ground, bouncing
+export const tick = (sr) => clicks(sr, 0.08, [[0, [2100, 3900], 0.006, 1, 0.3]], 47);
+export function creak(sr, o) { // dry wood or an unoiled hinge: a stick-slip squeal that wanders in pitch
+  const n = Math.floor(sr * o.len), out = new Float32Array(n), r = rng(o.seed);
+  let ph = 0, wob = 0, lo = 0, bp = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, u = t / o.len;
+    wob += 0.002 * (r() - wob);
+    const f = o.f0 + (o.f1 - o.f0) * u + wob * o.f0 * 6; ph += f / sr;
+    const saw = 2 * (ph % 1) - 1, grain = 0.5 + 0.5 * Math.sin(TAU * (o.rate + wob * 300) * t);              // the slips
+    const x = saw * grain * grain, w = 2 * Math.sin(Math.PI * Math.min(f * 2.4, sr / 7) / sr), hi = x - lo - bp / 3; bp += w * hi; lo += w * bp;
+    out[i] = (bp + x * 0.25) * Math.sin(Math.PI * Math.min(1, u * 1.02)) ** 0.7;
+  }
+  return finish(out, sr, 0.8, 0.02);
+}
+export const HINGE = { len: 0.42, seed: 51, f0: 410, f1: 620, rate: 46 };
+export const HINGE_B = { len: 0.36, seed: 52, f0: 560, f1: 380, rate: 39 };
+export const MILL = { len: 0.9, seed: 53, f0: 230, f1: 300, rate: 21 };
+export function voice(sr, o) { // a man's grunt: a falling buzz from the throat, shaped by two resonances of the mouth
+  const n = Math.floor(sr * o.len), out = new Float32Array(n), r = rng(o.seed);
+  let ph = 0, l1 = 0, b1 = 0, l2 = 0, b2 = 0, jit = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, u = t / o.len;
+    jit += 0.004 * (r() - jit);
+    ph += (o.f0 + (o.f1 - o.f0) * u) * (1 + jit * 8) / sr;
+    const p = ph % 1, glot = (p < 0.4 ? Math.sin(Math.PI * p / 0.4) ** 2 : 0) - 0.2 + r() * o.breath;          // glottal pulses and air
+    const F1 = o.a1 + (o.b1 - o.a1) * u, F2 = o.a2 + (o.b2 - o.a2) * u;
+    const w1 = 2 * Math.sin(Math.PI * F1 / sr), h1 = glot - l1 - b1 / 5; b1 += w1 * h1; l1 += w1 * b1;
+    const w2 = 2 * Math.sin(Math.PI * F2 / sr), h2 = glot - l2 - b2 / 7; b2 += w2 * h2; l2 += w2 * b2;
+    out[i] = Math.tanh((b1 + b2 * 0.6) * 1.6) * Math.min(1, t / o.attack) * Math.exp(-Math.max(0, t - o.hold) / o.tau);
+  }
+  return finish(out, sr, 0.85, 0.02);
+}
+export const GRUNT = { len: 0.3, seed: 61, f0: 165, f1: 105, a1: 640, b1: 520, a2: 1150, b2: 980, breath: 0.25, attack: 0.012, hold: 0.07, tau: 0.07 };
+export const GRUNT_B = { len: 0.26, seed: 62, f0: 190, f1: 120, a1: 720, b1: 560, a2: 1300, b2: 1050, breath: 0.3, attack: 0.008, hold: 0.05, tau: 0.06 };
+export const GROAN = { len: 0.85, seed: 63, f0: 150, f1: 78, a1: 730, b1: 430, a2: 1200, b2: 820, breath: 0.35, attack: 0.03, hold: 0.3, tau: 0.2 };
+export const GROAN_B = { len: 0.7, seed: 64, f0: 132, f1: 84, a1: 600, b1: 400, a2: 1000, b2: 760, breath: 0.45, attack: 0.02, hold: 0.22, tau: 0.18 };
+export function hawk(sr) { // a red-tailed hawk somewhere overhead: a hoarse scream that slides down
+  const n = Math.floor(sr * 1.3), out = new Float32Array(n), r = rng(71), air = highpass(noise(n, r), sr, 2500);
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / sr, f = 3100 * Math.exp(-t * 0.45) + 300 * Math.exp(-t / 0.05); ph += TAU * f / sr;
+    const rough = 0.6 + 0.4 * Math.sin(TAU * 83 * t + Math.sin(TAU * 11 * t));
+    out[i] = (Math.sin(ph) + 0.35 * Math.sin(2 * ph) + air[i] * 0.5) * rough * Math.min(1, t / 0.05) * Math.exp(-Math.max(0, t - 0.5) / 0.3);
+  }
+  return finish(out, sr, 0.8, 0.05);
+}
+export function heartbeat(sr) { // your own, when it is going badly
+  const n = Math.floor(sr * 0.5), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const t = i / sr, t2 = t - 0.17; out[i] = Math.sin(TAU * 52 * t) * Math.exp(-t / 0.045) * Math.min(1, t / 0.008) + (t2 > 0 ? Math.sin(TAU * 64 * t2) * Math.exp(-t2 / 0.035) * 0.7 * Math.min(1, t2 / 0.008) : 0); }
+  return finish(out, sr, 0.9, 0.05);
+}
+export const GUST = { len: 2.6, seed: 81, f0: 260, f1: 620, attack: 1.1, tau: 0.7 };

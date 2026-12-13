@@ -244,6 +244,20 @@ VGAP = mat("vestgap", hexc("8a8a80"), rough=0.9)
 COATM = mat("coat", hexc("6e6352"), rough=0.95)
 APRON = mat("apron", hexc("3a2a1e"), rough=0.7)
 MASK = mat("mask", hexc("5a1a16"), rough=0.92)
+DAY = mat("daylight", hexc("d8cdb4"), rough=1.0, emit=hexc("ffe9c4"), strength=2.2)   # a window seen from indoors
+FELT_G = mat("felt_green", hexc("2f5a3a"), rough=1.0)
+BOTTLE_G = mat("bottle_green", hexc("2c4a2a"), metallic=0.3, rough=0.12)
+BOTTLE_B = mat("bottle_brown", hexc("5a3414"), metallic=0.3, rough=0.12)
+BOTTLE_C = mat("bottle_clear", hexc("9aa8a4"), metallic=0.4, rough=0.08)
+PAPER = mat("paper", hexc("d9cba6"), rough=0.95)
+GOODS = [mat("goods_red", hexc("8a2f22"), rough=0.7), mat("goods_blue", hexc("31506b"), rough=0.7), mat("goods_tin", hexc("9a9a94"), metallic=0.8, rough=0.4),
+         mat("goods_ochre", hexc("b08a3c"), rough=0.75), mat("goods_cream", hexc("cfc3a2"), rough=0.85), mat("goods_green", hexc("4d6a45"), rough=0.75)]
+IN_SALOON = tmat("board_in_saloon", PL, hexc("7a4a36"))
+IN_STORE = tmat("board_in_store", PL, hexc("b9a47c"))
+IN_MARSHAL = tmat("board_in_marshal", PL, hexc("8c8474"))
+IN_BANK = tmat("board_in_bank", PL, hexc("5f7460"))
+IN_GUNSMITH = tmat("board_in_gunsmith", PL, hexc("8a6a4a"))
+IN_HOTEL = tmat("board_in_hotel", PL, hexc("a8745c"))
 
 
 # =====================================================================
@@ -359,11 +373,11 @@ def empty(name):
 # =====================================================================
 # buildings
 # =====================================================================
-def window(b, x, y, z, ww, wh, trim, yaw=0):
+def window(b, x, y, z, ww, wh, trim, yaw=0, pane=None):
     """Sash window facing -Y in its own frame, placed at (x, y, z) and yawed."""
     keep = b.M
     b.M = keep @ Matrix.Translation((x, y, z)) @ rotz(yaw)
-    b.box((ww, 0.04, wh), (0, -0.02, 0), GLASS)
+    b.box((ww, 0.04, wh), (0, -0.02, 0), pane or GLASS)
     b.box((ww + 0.24, 0.1, 0.12), (0, -0.05, wh / 2 + 0.06), trim)
     b.box((ww + 0.3, 0.16, 0.08), (0, -0.08, -wh / 2 - 0.04), trim)
     for sx in (-1, 1):
@@ -372,26 +386,452 @@ def window(b, x, y, z, ww, wh, trim, yaw=0):
     b.box((0.04, 0.06, wh), (0, -0.04, 0), trim)
     b.M = keep
 
-def building(name, w, d, h, wall, trim, label, storeys=1, door="plain", proof=None, stepped=False):
+DW, DH, WT, CEIL, FLOOR = 1.7, 2.35, 0.2, 3.5, 0.02   # doorway, wall thickness, ceiling and floor heights
+
+
+class Room:
+    """Furnishes a building's ground floor and records what can be bumped into, picked up and lit.
+    Coordinates are the building's own: x across, y deep, the street door at -y."""
+
+    def __init__(self, b, name, w, d):
+        self.b, self.hw, self.hd = b, w / 2 - WT, d / 2 - WT
+        self.col, self.loot, self.lamps = [], [], []
+        self.rnd = random.Random(name)
+
+    def solid(self, x, y, sx, sy, h):
+        self.col.append([round(v, 3) for v in (x, y, sx, sy, h)])
+
+    def wall(self, side, u, width, depth, h=0.0):
+        """Frame for something standing against a wall: local x runs along it, the room is at -y."""
+        hw, hd = self.hw, self.hd
+        pos, yaw = {"back": ((u, hd, 0), 0), "front": ((u, -hd, 0), 180), "left": ((-hw, u, 0), 90), "right": ((hw, u, 0), -90)}[side]
+        if h:
+            cx, cy = {"back": (u, hd - depth / 2), "front": (u, -hd + depth / 2), "left": (-hw + depth / 2, u), "right": (hw - depth / 2, u)}[side]
+            sx, sy = (width, depth) if side in ("back", "front") else (depth, width)
+            self.solid(cx, cy, sx, sy, h)
+        return Matrix.Translation(pos) @ rotz(yaw)
+
+    # ---- pieces
+    def lamp(self, x, y):
+        b = self.b
+        b.cyl(0.008, 0.008, CEIL - 2.82, (x, y, (CEIL + 2.82) / 2), IRON, 6)
+        b.cyl(0.16, 0.03, 0.07, (x, y, 2.8), IRON, 10)
+        b.cyl(0.05, 0.065, 0.14, (x, y, 2.68), LAMP, 8)
+        b.cyl(0.07, 0.07, 0.03, (x, y, 2.6), BRASS, 8)
+        self.lamps.append([x, y, 2.6])
+
+    def rug(self, x, y, sx, sy):
+        self.b.box((sx, sy, 0.012), (x, y, FLOOR + 0.008), SERAPE)
+
+    def table(self, x, y, chairs=3, r=0.55, felt=False):
+        b = self.b
+        b.cyl(r, r, 0.05, (x, y, 0.745), WALNUT, 16)
+        if felt:
+            b.cyl(r - 0.07, r - 0.07, 0.006, (x, y, 0.773), FELT_G, 16)
+        b.cyl(0.06, 0.06, 0.7, (x, y, 0.37), WOOD_D, 8)
+        b.cyl(0.28, 0.24, 0.04, (x, y, 0.04), WOOD_D, 10)
+        a0 = self.rnd.uniform(0, 360)
+        for i in range(chairs):
+            a = rad(a0 + i * 360 / chairs + self.rnd.uniform(-12, 12))
+            self.chair(x + math.sin(a) * (r + 0.32), y - math.cos(a) * (r + 0.32), math.degrees(a) + self.rnd.uniform(-15, 15))
+        self.solid(x, y, 2 * r + 0.85, 2 * r + 0.85, 0.77)
+
+    def chair(self, x, y, yaw):
+        b, keep = self.b, self.b.M
+        b.M = keep @ Matrix.Translation((x, y, 0)) @ rotz(yaw)   # the sitter faces +y
+        b.box((0.4, 0.4, 0.04), (0, 0, 0.45), WOOD)
+        for sx in (-1, 1):
+            b.box((0.04, 0.04, 0.45), (sx * 0.17, 0.17, 0.225), WOOD_D)
+            b.box((0.04, 0.04, 0.95), (sx * 0.17, -0.18, 0.475), WOOD_D)
+        for z in (0.68, 0.88):
+            b.box((0.38, 0.03, 0.09), (0, -0.18, z), WOOD)
+        b.M = keep
+
+    def counter(self, x0, y0, x1, y1, h=1.06, depth=0.62, top=None):
+        """A straight run of counter between two points on one axis."""
+        b, top = self.b, top or WALNUT
+        along_x = abs(x1 - x0) > abs(y1 - y0)
+        length = abs(x1 - x0) if along_x else abs(y1 - y0)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        size = (length, depth) if along_x else (depth, length)
+        b.box((size[0], size[1], h - 0.06), (cx, cy, (h - 0.06) / 2), WOOD_D)
+        b.box((size[0] + 0.1, size[1] + 0.1, 0.06), (cx, cy, h - 0.03), top)
+        b.box((size[0] + 0.04, size[1] + 0.04, 0.1), (cx, cy, 0.05), TRIM_D)
+        n = max(1, math.ceil(length / 2.8))
+        for i in range(n):
+            t = (i + 0.5) / n
+            px, py = (x0 + (x1 - x0) * t, cy) if along_x else (cx, y0 + (y1 - y0) * t)
+            self.solid(px, py, (length / n, depth)[not along_x], (depth, length / n)[not along_x], h)
+
+    def bottle(self, x, y, z, m=None):
+        b, m = self.b, m or self.rnd.choice((BOTTLE_G, BOTTLE_B, BOTTLE_B, BOTTLE_C))
+        b.cyl(0.036, 0.036, 0.17, (x, y, z + 0.085), m, 8)
+        b.cyl(0.036, 0.014, 0.05, (x, y, z + 0.195), m, 8)
+        b.cyl(0.014, 0.014, 0.06, (x, y, z + 0.25), m, 8)
+
+    def shelves(self, side, u, width, goods="bottles", h=2.2, rows=4, depth=0.32):
+        b, keep = self.b, self.b.M
+        b.M = keep @ self.wall(side, u, width, depth, h)
+        b.box((width, 0.03, h), (0, -0.015, h / 2), WOOD_D)
+        for sx in (-1, 1):
+            b.box((0.04, depth, h), (sx * width / 2, -depth / 2, h / 2), WOOD_D)
+        for i in range(rows + 1):
+            z = 0.35 + i * (h - 0.4) / rows
+            b.box((width, depth, 0.03), (0, -depth / 2, z), WOOD)
+            if i == rows:
+                break
+            x = -width / 2 + 0.12
+            while x < width / 2 - 0.12:
+                if goods == "bottles":
+                    self.bottle(x, -depth / 2 + self.rnd.uniform(-0.05, 0.05), z + 0.015)
+                    x += self.rnd.choice((0.1, 0.11, 0.13, 0.3))
+                else:
+                    sw, sh = self.rnd.uniform(0.12, 0.3), self.rnd.uniform(0.1, 0.3)
+                    m = self.rnd.choice(GOODS)
+                    if self.rnd.random() < 0.3:
+                        b.cyl(sw * 0.4, sw * 0.4, sh, (x + sw / 2, -depth / 2, z + 0.015 + sh / 2), m, 10)
+                    else:
+                        b.box((sw, depth * 0.6, sh), (x + sw / 2, -depth / 2, z + 0.015 + sh / 2), m)
+                    x += sw + self.rnd.choice((0.02, 0.04, 0.2))
+        b.M = keep
+
+    def keg(self, x, y, z=0.0, s=1.0, solid=True):
+        b = self.b
+        for i, (r1, r2) in enumerate(((0.27, 0.33), (0.33, 0.33), (0.33, 0.27))):
+            b.cyl(r1 * s, r2 * s, 0.3 * s, (x, y, z + (0.15 + 0.3 * i) * s), WOOD, 12)
+        for zz, r in ((0.08, 0.292), (0.3, 0.335), (0.6, 0.335), (0.82, 0.292)):
+            b.cyl(r * s, r * s, 0.04 * s, (x, y, z + zz * s), IRON, 12)
+        if solid:
+            self.solid(x, y, 0.66 * s, 0.66 * s, 0.9 * s)
+
+    def box_crate(self, x, y, s=0.7, z=0.0, m=None, solid=True, yaw=0):
+        b = self.b
+        b.box((s, s, s), (x, y, z + s / 2), m or WOOD, rotz(yaw))
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                b.box((0.06, 0.06, s + 0.03), (x, y, z + s / 2), WOOD_D, rotz(yaw) @ Matrix.Translation((sx * s / 2, sy * s / 2, 0)))
+        if solid:
+            self.solid(x, y, s + 0.05, s + 0.05, z + s)
+
+    def sacks(self, x, y, n=3):
+        for i in range(n):
+            a = self.rnd.uniform(0, 6.28)
+            self.b.ball(0.3, (x + math.cos(a) * 0.22 * (i > 0), y + math.sin(a) * 0.22 * (i > 0), 0.17 + 0.3 * (i == n - 1 and n > 2)), CANVAS, 2,
+                        (1.25, 0.85, 0.6), rotz(self.rnd.uniform(0, 180)))
+        self.solid(x, y, 0.95, 0.95, 0.55)
+
+    def stove(self, x, y):
+        b = self.b
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                b.cyl(0.02, 0.03, 0.2, (x + sx * 0.17, y + sy * 0.17, 0.1), IRON, 6)
+        b.cyl(0.24, 0.28, 0.5, (x, y, 0.45), IRON, 12)
+        b.cyl(0.28, 0.2, 0.16, (x, y, 0.78), IRON, 12)
+        b.box((0.16, 0.03, 0.16), (x, y - 0.27, 0.42), LAMP)                      # the fire through the door
+        b.cyl(0.07, 0.07, CEIL - 0.86, (x, y, (CEIL + 0.86) / 2), IRON, 8)
+        self.solid(x, y, 0.6, 0.6, 1.0)
+
+    def desk(self, x, y, yaw=0, w=1.5, d=0.75):
+        b, keep = self.b, self.b.M
+        b.M = keep @ Matrix.Translation((x, y, 0)) @ rotz(yaw)
+        b.box((w, d, 0.05), (0, 0, 0.765), WALNUT)
+        for sx in (-1, 1):
+            b.box((0.4, d - 0.08, 0.72), (sx * (w / 2 - 0.22), 0, 0.37), WOOD_D)
+            for z in (0.25, 0.5):
+                b.ball(0.02, (sx * (w / 2 - 0.22), -d / 2 + 0.03, z), BRASS, 1)
+        b.box((0.3, 0.22, 0.012), (0.15, 0.05, 0.797), PAPER, rotz(12))           # papers, an ink well
+        b.cyl(0.03, 0.035, 0.05, (-0.3, 0.2, 0.815), IRON, 8)
+        b.M = keep
+        r = abs(math.sin(rad(yaw)))
+        self.solid(x, y, w * (1 - r) + d * r, d * (1 - r) + w * r, 0.79)
+
+    def bars(self, x0, y0, x1, y1, h=2.5):
+        b = self.b
+        n = max(2, int(math.hypot(x1 - x0, y1 - y0) / 0.13))
+        for i in range(n + 1):
+            t = i / n
+            b.cyl(0.014, 0.014, h, (x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, h / 2), IRON, 6)
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        sx, sy = abs(x1 - x0) + 0.05, abs(y1 - y0) + 0.05
+        for z in (0.06, h / 2, h - 0.03):
+            b.box((max(sx, 0.05), max(sy, 0.05), 0.05), (cx, cy, z), IRON)
+        self.solid(cx, cy, max(sx, 0.1), max(sy, 0.1), h)
+
+    def cot(self, x, y, along_x=True):
+        size = (1.85, 0.75) if along_x else (0.75, 1.85)
+        self.b.box((*size, 0.06), (x, y, 0.4), WOOD_D)
+        self.b.box((size[0] - 0.06, size[1] - 0.06, 0.1), (x, y, 0.48), CANVAS)
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                self.b.box((0.05, 0.05, 0.4), (x + sx * (size[0] / 2 - 0.05), y + sy * (size[1] / 2 - 0.05), 0.2), WOOD_D)
+
+    def poster(self, side, u, z=1.7, s=1.0):
+        b, keep = self.b, self.b.M
+        b.M = keep @ self.wall(side, u, 0, 0)
+        b.box((0.34 * s, 0.008, 0.46 * s), (0, -0.006, z), PAPER, Matrix.Rotation(rad(self.rnd.uniform(-4, 4)), 4, "Y"))
+        b.box((0.2 * s, 0.01, 0.2 * s), (0, -0.008, z + 0.02 * s), PAINT)
+        b.M = keep
+
+    def rifles(self, side, u, n=4, z=1.15):
+        b, keep = self.b, self.b.M
+        width = 1.5
+        b.M = keep @ self.wall(side, u, width, 0.12)
+        b.box((width, 0.03, n * 0.3 + 0.2), (0, -0.015, z + n * 0.15), WOOD_D)
+        for i in range(n):
+            zz = z + 0.2 + i * 0.3
+            b.box((0.42, 0.035, 0.1), (-0.42, -0.06, zz - 0.02), WALNUT, Matrix.Rotation(rad(-7), 4, "Y"))
+            b.box((0.2, 0.04, 0.06), (-0.12, -0.06, zz), CASEH)
+            b.cyl(0.012, 0.012, 0.66, (0.31, -0.06, zz + 0.012), BLUED, 8, RY)
+            b.box((0.3, 0.035, 0.04), (0.14, -0.06, zz - 0.022), WALNUT)
+            for sx in (-0.5, 0.45):
+                b.box((0.03, 0.1, 0.03), (sx, -0.05, zz - 0.06), IRON)
+        b.M = keep
+
+    def clock(self, side, u, z=2.3):
+        b, keep = self.b, self.b.M
+        b.M = keep @ self.wall(side, u, 0, 0)
+        b.cyl(0.22, 0.22, 0.06, (0, -0.03, z), WALNUT, 16, RX)
+        b.cyl(0.18, 0.18, 0.01, (0, -0.062, z), PAPER, 16, RX)
+        b.box((0.012, 0.008, 0.13), (0.0, -0.07, z + 0.06), PAINT)
+        b.box((0.09, 0.008, 0.012), (0.04, -0.07, z), PAINT)
+        b.box((0.2, 0.08, 0.4), (0, -0.04, z - 0.4), WALNUT)
+        b.M = keep
+
+
+def fit_saloon(r):
+    b, hw, hd = r.b, r.hw, r.hd
+    r.counter(-4.3, 2.55, 1.2, 2.55, 1.1, 0.66)                                   # the bar, a brass rail at its foot
+    b.cyl(0.02, 0.02, 5.5, (-1.55, 2.12, 0.18), BRASS, 8, RY)
+    r.shelves("back", -2.6, 3.0, "bottles", 2.3)
+    r.shelves("back", 0.35, 1.6, "bottles", 2.3)
+    keep = b.M
+    b.M = keep @ r.wall("back", -0.75, 0, 0)                                      # mirror between the shelves
+    b.box((0.62, 0.03, 1.2), (0, -0.02, 1.7), GLASS)
+    b.box((0.74, 0.04, 1.32), (0, -0.01, 1.7), BRASS)
+    b.M = keep
+    for x in (-3.6, -2.2, -0.6):
+        b.cyl(0.17, 0.17, 0.04, (x, 1.75, 0.72), WALNUT, 10)                      # bar stools
+        b.cyl(0.03, 0.03, 0.7, (x, 1.75, 0.36), IRON, 6)
+        b.cyl(0.15, 0.15, 0.02, (x, 1.75, 0.02), IRON, 8)
+    for x in (-3.9, -1.4):
+        r.bottle(x, 2.5, 1.1)
+    b.cyl(0.04, 0.035, 0.09, (-1.2, 2.45, 1.145), GLASS, 8)
+    b.cyl(0.04, 0.035, 0.09, (0.4, 2.6, 1.145), GLASS, 8)
+    r.keg(2.3, 3.75); r.keg(3.0, 3.8); r.keg(2.65, 3.78, 0.9, 0.8, False)
+    for x, y, f in ((-3.3, -1.9, True), (3.2, -2.1, False), (3.3, 0.6, True), (-3.5, 0.2, False)):
+        r.table(x, y, 3, 0.55, f)
+    # upright piano against the right wall
+    b.M = keep @ r.wall("right", 2.9, 1.5, 0.62, 1.3)
+    b.box((1.5, 0.6, 1.3), (0, -0.3, 0.65), WALNUT)
+    b.box((1.5, 0.28, 0.06), (0, -0.72, 0.74), WALNUT)
+    b.box((1.34, 0.2, 0.02), (0, -0.74, 0.78), PAPER)
+    for i in range(18):
+        b.box((0.03, 0.12, 0.012), (-0.6 + i * 0.07, -0.7, 0.795), PAINT)
+    b.box((0.5, 0.02, 0.3), (0, -0.62, 1.1), PAPER, rotx(-15))                    # sheet music
+    b.box((0.5, 0.3, 0.05), (0, -1.1, 0.45), LEATHER)                             # stool
+    b.cyl(0.03, 0.03, 0.45, (0, -1.1, 0.225), IRON, 6)
+    b.M = keep
+    for u in (-3.2, -2.2):
+        r.poster("left", u, 1.75)
+    r.lamp(-2.4, -0.4); r.lamp(2.4, -0.4); r.lamp(-1.5, 3.2)
+    r.loot += [[-3.2, 2.5, 1.1, "tonic"], [0.6, 2.5, 1.1, "tonic"], [-2.0, 3.6, FLOOR, "tonic"]]
+
+
+def fit_store(r):
+    b, hw, hd = r.b, r.hw, r.hd
+    r.counter(-2.5, -0.9, -2.5, 3.0, 1.02, 0.62)
+    r.shelves("left", 1.0, 3.6, "goods", 2.3)
+    r.shelves("right", 1.6, 3.4, "goods", 2.3)
+    r.shelves("back", 1.6, 2.6, "goods", 2.3)
+    b.box((1.7, 0.9, 0.06), (2.2, -1.0, 0.86), WOOD); b.box((1.5, 0.7, 0.8), (2.2, -1.0, 0.42), WOOD_D)   # display table
+    for i in range(5):
+        m = GOODS[i % len(GOODS)]
+        b.box((0.24, 0.3, 0.18), (1.55 + i * 0.32, -1.0 + (i % 2) * 0.12, 0.98), m)
+    r.solid(2.2, -1.0, 1.7, 0.9, 0.9)
+    r.keg(3.6, -3.1); r.keg(2.85, -3.25); r.sacks(-3.6, -3.0); r.sacks(-0.4, 3.2, 2)
+    r.stove(0.9, 2.9)
+    b.box((0.36, 0.3, 0.3), (-2.5, 0.0, 1.17), BRASS)                              # till
+    b.box((0.3, 0.2, 0.1), (-2.5, 0.0, 1.37), BRASS)
+    b.cyl(0.14, 0.14, 0.3, (-2.5, 2.4, 1.17), GLASS, 10)                           # jar of sweets
+    r.poster("front", -2.9, 1.8); r.poster("front", 2.9, 1.8)
+    r.lamp(0.2, -0.4); r.lamp(0.0, 2.0)
+    r.loot += [[-2.5, 0.9, 1.02, "tonic"], [-2.5, 1.7, 1.02, "ammo"], [2.9, -0.95, 0.89, "ammo"]]
+
+
+def fit_marshal(r):
+    b, hw, hd = r.b, r.hw, r.hd
+    r.desk(-2.1, 0.4, 0)
+    r.chair(-2.1, 1.15, 180)
+    r.bars(0.3, 1.2, hw, 1.2); r.bars(0.3, 1.2, 0.3, hd); r.bars(2.05, 1.25, 2.05, hd)   # two cells along the back
+    r.cot(1.2, 2.75, False); r.cot(2.95, 2.75, False)
+    r.rifles("left", -1.6, 3)
+    for u in (-3.0, -2.45, -1.9):
+        r.poster("back", u, 1.8)
+    r.poster("back", -1.3, 1.6, 0.8)
+    r.stove(-3.1, 2.7)
+    r.box_crate(-3.2, -2.5, 0.55); r.box_crate(3.2, -2.6, 0.7); r.keg(2.4, -2.75)
+    b.box((1.0, 0.36, 0.05), (2.9, 0.4, 0.45), WOOD); b.box((0.9, 0.3, 0.42), (2.9, 0.4, 0.21), WOOD_D)      # bench
+    r.rug(-0.6, -0.9, 1.8, 2.6)
+    r.clock("right", -1.2)
+    r.lamp(-1.2, -0.3); r.lamp(1.6, 2.4)
+    r.loot += [[-2.4, 0.35, 0.79, "ammo"], [-1.65, 0.5, 0.79, "tonic"], [-3.2, -2.5, 0.56, "ammo"]]
+
+
+def fit_bank(r):
+    b, hw, hd = r.b, r.hw, r.hd
+    r.counter(-hw, 0.9, 1.5, 0.9, 1.1, 0.6)
+    for i in range(int((1.5 + hw) / 0.16) + 1):                                    # the teller's cage, two wickets in it
+        x = -hw + 0.05 + i * 0.16
+        if abs(x + 2.9) < 0.3 or abs(x + 0.6) < 0.3:
+            continue
+        b.cyl(0.011, 0.011, 1.1, (x, 0.75, 1.65), BRASS, 6)
+    b.box((1.5 + hw, 0.05, 0.05), ((1.5 - hw) / 2, 0.75, 2.2), BRASS)
+    for x in (-2.9, -0.6):
+        b.box((0.62, 0.05, 0.05), (x, 0.75, 1.62), BRASS)
+    keep = b.M
+    b.M = keep @ r.wall("back", -1.9, 2.3, 0.3, 2.6)                               # the vault
+    b.box((2.3, 0.3, 2.6), (0, -0.15, 1.3), CASEH)
+    b.cyl(0.95, 0.95, 0.14, (0, -0.36, 1.3), STEEL, 24, RX)
+    b.cyl(0.8, 0.8, 0.05, (0, -0.45, 1.3), CASEH, 24, RX)
+    for a in range(0, 180, 45):
+        b.box((0.62, 0.03, 0.035), (0, -0.5, 1.3), BRASS, Matrix.Rotation(rad(a), 4, "Y"))
+    b.cyl(0.09, 0.09, 0.08, (0, -0.5, 1.3), BRASS, 10, RX)
+    for z in (0.7, 1.9):
+        b.box((0.12, 0.1, 0.3), (1.02, -0.36, z), STEEL)
+    b.M = keep
+    r.desk(2.4, 2.7, 180); r.chair(2.4, 1.95, 0)
+    r.box_crate(0.3, 3.3, 0.6, 0, CASEH)                                           # strongbox
+    b.box((2.2, 0.4, 0.05), (-2.6, -hd + 0.25, 0.45), WOOD); b.box((2.1, 0.32, 0.42), (-2.6, -hd + 0.25, 0.21), WOOD_D)   # customers' bench
+    r.solid(-2.6, -hd + 0.25, 2.2, 0.45, 0.5)
+    r.desk(3.2, -1.4, -90, 1.2, 0.6)                                               # writing desk
+    r.rug(0, -1.6, 2.2, 3.2)
+    r.clock("right", 0.6); r.poster("left", -2.0, 1.8)
+    r.lamp(0.0, -1.2); r.lamp(-1.6, 2.2); r.lamp(2.4, 2.2)
+    r.loot += [[-0.2, 2.9, FLOOR, "cash"], [-3.4, 2.4, FLOOR, "cash"], [2.4, 2.75, 0.79, "cash"], [0.3, 3.3, 0.62, "cash"]]
+
+
+def fit_gunsmith(r):
+    b, hw, hd = r.b, r.hw, r.hd
+    r.counter(-hw, 1.0, 0.9, 1.0, 1.04, 0.62)
+    r.rifles("back", -3.4, 4); r.rifles("back", -1.6, 4)
+    r.shelves("back", 0.4, 1.6, "goods", 2.2)
+    keep = b.M
+    b.M = keep @ r.wall("right", 1.4, 2.6, 0.8, 0.92)                              # workbench, a vice and tools on it
+    b.box((2.6, 0.8, 0.07), (0, -0.4, 0.885), WOOD)
+    for sx in (-1, 1):
+        for sy in (-0.1, -0.7):
+            b.box((0.09, 0.09, 0.85), (sx * 1.2, sy, 0.425), WOOD_D)
+    b.box((2.4, 0.03, 0.9), (0, -0.015, 1.75), WOOD_D)
+    for i in range(7):
+        b.box((0.035, 0.02, r.rnd.uniform(0.25, 0.5)), (-1.0 + i * 0.33, -0.04, 1.75), IRON, Matrix.Rotation(rad(r.rnd.uniform(-8, 8)), 4, "Y"))
+    b.box((0.16, 0.2, 0.14), (-0.8, -0.62, 0.99), IRON); b.box((0.08, 0.3, 0.06), (-0.8, -0.66, 1.08), STEEL)
+    b.cyl(0.014, 0.014, 0.7, (0.3, -0.4, 0.94), BLUED, 8, RY); b.box((0.3, 0.05, 0.08), (-0.2, -0.4, 0.95), WALNUT)   # a rifle in pieces
+    b.M = keep
+    b.cyl(0.2, 0.24, 0.5, (2.3, -0.2, 0.25), WOOD, 10)                             # anvil on its stump
+    b.box((0.22, 0.5, 0.16), (2.3, -0.2, 0.62), IRON); b.box((0.14, 0.26, 0.1), (2.3, -0.2, 0.52), IRON)
+    r.solid(2.3, -0.2, 0.55, 0.6, 0.7)
+    r.box_crate(3.9, -3.0, 0.75); r.box_crate(3.1, -3.15, 0.6, 0, None, True, 12); r.box_crate(3.85, -3.0, 0.5, 0.75, None, False, 20)
+    r.box_crate(-4.0, -2.9, 0.7); r.keg(-3.2, -3.2)
+    for i, x in enumerate((-3.8, -3.3, -1.0, -0.4)):
+        b.box((0.17, 0.11, 0.09), (x, 1.05, 1.085), GOODS[0] if i % 2 else GOODS[3])   # cartridge boxes
+    b.box((0.5, 0.22, 0.02), (-2.2, 1.0, 1.05), FELT_G)                            # a revolver laid out on baize
+    b.box((0.2, 0.03, 0.1), (-2.2, 1.0, 1.075), CASEH); b.cyl(0.012, 0.012, 0.18, (-2.03, 1.0, 1.09), BLUED, 6, RY)
+    r.poster("left", -1.0, 1.8); r.poster("left", 2.2, 1.7)
+    r.lamp(-1.8, -0.6); r.lamp(2.2, 1.0); r.lamp(-2.0, 2.4)
+    r.loot += [[-2.9, 1.0, 1.04, "ammo"], [-0.1, 1.0, 1.04, "ammo"], [4.1, 0.9, 0.93, "ammo"], [3.9, -3.0, 0.76, "ammo"]]
+
+
+def fit_hotel(r):
+    b, hw, hd = r.b, r.hw, r.hd
+    r.counter(-hw, 1.7, -1.5, 1.7, 1.08, 0.6)                                      # front desk
+    keep = b.M
+    b.M = keep @ r.wall("back", -3.2, 1.6, 0.06)                                   # key rack and pigeon holes
+    b.box((1.6, 0.05, 1.0), (0, -0.025, 1.8), WOOD_D)
+    for i in range(4):
+        for j in range(3):
+            b.box((0.3, 0.07, 0.24), (-0.54 + i * 0.36, -0.05, 1.5 + j * 0.3), PAINT)
+            b.ball(0.022, (-0.54 + i * 0.36, -0.1, 1.42 + j * 0.3), BRASS, 1)
+    b.M = keep
+    b.cyl(0.07, 0.02, 0.05, (-2.0, 1.6, 1.105), BRASS, 10)                         # the bell
+    b.box((0.42, 0.3, 0.03), (-3.3, 1.7, 1.095), LEATHER)                          # the register
+    b.box((0.9, 2.0, 0.42), (hw - 0.5, -1.2, 0.21), LEATHER)                       # settee
+    b.box((0.22, 2.0, 0.5), (hw - 0.14, -1.2, 0.66), LEATHER)
+    for sy in (-1, 1):
+        b.box((0.9, 0.16, 0.24), (hw - 0.5, -1.2 + sy * 1.0, 0.53), LEATHER)
+    r.solid(hw - 0.5, -1.2, 0.95, 2.2, 0.8)
+    b.box((0.85, 0.85, 0.42), (2.1, -3.1, 0.21), LEATHER); b.box((0.85, 0.2, 0.5), (2.1, -3.45, 0.66), LEATHER)   # armchair
+    r.solid(2.1, -3.15, 0.9, 0.95, 0.8)
+    b.box((1.0, 0.6, 0.04), (2.5, -1.2, 0.42), WALNUT)                             # low table
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            b.box((0.05, 0.05, 0.4), (2.5 + sx * 0.42, -1.2 + sy * 0.22, 0.2), WOOD_D)
+    r.solid(2.5, -1.2, 1.0, 0.6, 0.44)
+    r.rug(2.6, -1.4, 2.6, 3.4)
+    r.table(-3.3, -2.0, 2, 0.5)
+    b.cyl(0.2, 0.26, 0.4, (hw - 0.4, 3.6, 0.2), IRON, 10)                          # a potted palm
+    for i in range(7):
+        a = i * 0.9
+        b.box((0.07, 0.9, 0.012), (hw - 0.4 + math.cos(a) * 0.3, 3.6 + math.sin(a) * 0.3, 1.0), CACTUS,
+              rotz(math.degrees(a) - 90) @ rotx(55))
+    b.cyl(0.03, 0.02, 0.7, (hw - 0.4, 3.6, 0.7), WOOD_D, 6)
+    r.solid(hw - 0.4, 3.6, 0.6, 0.6, 1.2)
+    r.stove(0.6, 3.5)
+    b.box((1.2, 0.04, 0.8), (2.4, hd - 0.02, 1.9), WALNUT); b.box((1.04, 0.05, 0.64), (2.4, hd - 0.03, 1.9), SERAPE)   # a picture
+    r.clock("left", -0.5)
+    r.lamp(0.0, -1.0); r.lamp(-3.0, 2.9); r.lamp(2.6, 1.6)
+    r.loot += [[-4.2, 1.7, 1.08, "tonic"], [-2.6, 1.7, 1.08, "tonic"], [2.5, -1.2, 0.45, "ammo"]]
+
+
+FITTERS = {"Saloon": fit_saloon, "Store": fit_store, "Marshal": fit_marshal, "Bank": fit_bank, "Gunsmith": fit_gunsmith, "Hotel": fit_hotel}
+
+
+def building(name, w, d, h, wall, trim, label, storeys=1, door="plain", proof=None, stepped=False, inside=None):
+    """A false-fronted frontier building you can walk into: four walls, a doorway, one furnished room."""
     a = rad(24)
     rise = (w / 2) * math.tan(a)
     fh = h + rise + 0.7
-    META[name] = {"w": w, "d": d, "h": fh}
     proof = proof or TIN
+    inside = inside or W_CREAM
     b = B()
     fy = -d / 2
     pd = 2.5
-    b.box((w + 0.3, d + 0.3, 0.36), (0, 0, 0.18), STONE)
-    b.box((w, d, h), (0, 0, h / 2), wall)
+    room = Room(b, name, w, d)
+    b.box((w + 0.3, d + 0.3, 0.1), (0, 0, 0.0), STONE)                             # footing
+    b.box((w - 0.1, d - 0.1, 0.06), (0, 0, FLOOR - 0.03), DECK)                    # floor
+    # shell: back and side walls, then the front with its doorway
+    b.box((w, WT, h), (0, d / 2 - WT / 2, h / 2), wall)
+    for sx in (-1, 1):
+        b.box((WT, d, h), (sx * (w / 2 - WT / 2), 0, h / 2), wall)
+        fw = w / 2 - DW / 2
+        b.box((fw, WT, h), (sx * (DW / 2 + fw / 2), fy + WT / 2, h / 2), wall)
+    b.box((DW, WT, h - DH), (0, fy + WT / 2, (h + DH) / 2), wall)
     b.prism(w, d - 0.02, rise, (0, 0, h), wall)
+    # lining, ceiling and beams
+    hw, hd = room.hw, room.hd
+    b.box((2 * hw, 0.03, CEIL), (0, hd - 0.015, CEIL / 2), inside)
+    for sx in (-1, 1):
+        b.box((0.03, 2 * hd, CEIL), (sx * (hw - 0.015), 0, CEIL / 2), inside)
+        fw = hw - DW / 2
+        b.box((fw, 0.03, CEIL), (sx * (DW / 2 + fw / 2), -hd + 0.015, CEIL / 2), inside)
+    b.box((DW, 0.03, CEIL - DH), (0, -hd + 0.015, (CEIL + DH) / 2), inside)
+    b.box((2 * hw, 2 * hd, 0.1), (0, 0, CEIL + 0.05), WOOD_D)
+    for i in range(int(2 * hd / 1.6) + 1):
+        b.box((2 * hw, 0.14, 0.18), (0, -hd + 0.5 + i * 1.6, CEIL - 0.09), WOOD_D)
+    for s, x0, x1 in (("back", -hw, hw),):                                         # skirting and dado
+        b.box((x1 - x0, 0.03, 0.14), (0, hd - 0.03, 0.09), TRIM_D)
+    for sx in (-1, 1):
+        b.box((0.03, 2 * hd, 0.14), (sx * (hw - 0.03), 0, 0.09), TRIM_D)
     sl = (w / 2) / math.cos(a) + 0.4
     for s in (-1, 1):
         b.box((sl, d + 0.5, 0.09), (s * (w / 4 + 0.14), 0.12, h + rise / 2 - 0.03), SHINGLE, roty(s * 24))
     b.box((0.14, d + 0.5, 0.14), (0, 0.12, h + rise + 0.05), trim)
     for sx in (-1, 1):
         b.box((0.15, 0.15, h), (sx * w / 2, d / 2, h / 2), trim)
-    # false front
-    b.box((w + 0.3, 0.18, fh), (0, fy - 0.09, fh / 2), wall)
+    # false front, split round the doorway
+    fw = (w + 0.3) / 2 - DW / 2
+    for sx in (-1, 1):
+        b.box((fw, 0.18, fh), (sx * (DW / 2 + fw / 2), fy - 0.09, fh / 2), wall)
+    b.box((DW, 0.18, fh - DH), (0, fy - 0.09, (fh + DH) / 2), wall)
     b.box((w + 0.7, 0.34, 0.2), (0, fy - 0.12, fh + 0.1), trim)
     b.box((w + 0.5, 0.26, 0.1), (0, fy - 0.12, fh - 0.12), trim)
     if stepped:
@@ -399,54 +839,46 @@ def building(name, w, d, h, wall, trim, label, storeys=1, door="plain", proof=No
         b.box((w * 0.5 + 0.4, 0.34, 0.18), (0, fy - 0.12, fh + 1.09), trim)
     for sx in (-1, 1):
         b.box((0.18, 0.24, fh), (sx * (w / 2 + 0.07), fy - 0.1, fh / 2), trim)
-    # porch
-    b.box((w + 0.7, pd, 0.12), (0, fy - pd / 2 - 0.18, 0.31), DECK)
-    b.box((w + 0.7, 0.07, 0.26), (0, fy - pd - 0.15, 0.14), trim)
-    b.box((2.4, 0.4, 0.13), (0, fy - pd - 0.38, 0.13), DECK)
+    # boardwalk at street level, so there is no step at the door
+    b.box((w + 0.7, pd, 0.06), (0, fy - pd / 2 - 0.18, FLOOR - 0.03), DECK)
+    b.box((w + 0.7, 0.07, 0.1), (0, fy - pd - 0.15, 0.02), trim)
     b.box((w + 1.0, pd + 0.55, 0.05), (0, fy - pd / 2 - 0.2, 3.12), proof, rotx(7))
     b.box((w + 1.0, 0.06, 0.2), (0, fy - pd - 0.42, 2.9), trim)
     n = max(2, round(w / 2.8))
     xs = [-w / 2 - 0.15 + i * (w + 0.3) / n for i in range(n + 1)]
     for i, x in enumerate(xs):
-        b.box((0.13, 0.13, 2.62), (x, fy - pd - 0.05, 1.68), trim)
-        b.box((0.2, 0.2, 0.2), (x, fy - pd - 0.05, 0.47), trim)
+        b.box((0.13, 0.13, 2.95), (x, fy - pd - 0.05, 1.5), trim)
+        b.box((0.2, 0.2, 0.2), (x, fy - pd - 0.05, 0.12), trim)
         for s in (-1, 1):
-            if 0 <= i + (s > 0) - (s < 0) <= n or True:
-                b.box((0.07, 0.07, 0.6), (x + s * 0.2, fy - pd - 0.05, 2.72), trim, roty(s * 45))
+            b.box((0.07, 0.07, 0.6), (x + s * 0.2, fy - pd - 0.05, 2.72), trim, roty(s * 45))
     mid = n / 2 - 0.5
     for i in range(n):
         if abs(i - mid) < 0.75:
             continue  # leave the entrance open
         x0, x1 = xs[i], xs[i + 1]
-        for z in (1.25, 0.6):
+        for z in (0.95, 0.3):
             b.box((x1 - x0, 0.06, 0.08), ((x0 + x1) / 2, fy - pd - 0.05, z), trim)
         k = int((x1 - x0) / 0.22)
         for j in range(1, k):
-            b.box((0.04, 0.04, 0.62), (x0 + j * (x1 - x0) / k, fy - pd - 0.05, 0.93), trim)
+            b.box((0.04, 0.04, 0.62), (x0 + j * (x1 - x0) / k, fy - pd - 0.05, 0.63), trim)
     b.cyl(0.07, 0.05, 0.2, (xs[0] + 0.35, fy - pd + 0.1, 2.55), IRON, 8)       # lantern
     b.box((0.09, 0.09, 0.13), (xs[0] + 0.35, fy - pd + 0.1, 2.4), LAMP)
-    # door
+    # door frame; the leaves are separate objects so they can swing
     yd = fy - 0.18
-    b.box((1.5, 0.1, 0.14), (0, yd - 0.05, 2.5), trim)
+    b.box((DW + 0.28, 0.5, 0.14), (0, fy - 0.02, DH + 0.07), trim)
     for sx in (-1, 1):
-        b.box((0.14, 0.1, 2.2), (sx * 0.75, yd - 0.05, 1.4), trim)
-    b.box((1.36, 0.04, 2.2), (0, yd - 0.0, 1.4), PAINT)                         # dark interior
-    if door == "batwing":
-        for sx in (-1, 1):
-            b.box((0.62, 0.04, 0.95), (sx * 0.34, yd - 0.1, 1.3), WOOD_D, rotz(sx * 14))
-    else:
-        b.box((1.3, 0.05, 2.1), (0, yd - 0.04, 1.4), WOOD_D)
-        b.box((0.95, 0.03, 0.75), (0, yd - 0.07, 1.95), trim)
-        b.box((0.95, 0.03, 0.8), (0, yd - 0.07, 0.95), trim)
-        b.ball(0.04, (0.5, yd - 0.1, 1.38), BRASS, 1)
-    # windows
+        b.box((0.14, 0.5, DH), (sx * (DW / 2 + 0.07), fy - 0.02, DH / 2), trim)
+    b.box((DW, 0.42, 0.03), (0, fy, FLOOR + 0.005), TRIM_D)                         # threshold
+    # windows: sashes outside, daylight panes inside
     wx = w / 2 - 1.7
     for sx in (-1, 1):
-        window(b, sx * wx, yd, 1.75, 1.5, 1.5, trim)
+        window(b, sx * wx, yd, 1.55, 1.5, 1.5, trim)
+        window(b, sx * wx, -hd + 0.03, 1.55, 1.5, 1.5, trim, 180, DAY)
         if storeys == 2:
             window(b, sx * wx, yd, 4.95, 1.1, 1.5, trim)
         for sy in (-0.22, 0.22):
-            window(b, sx * w / 2, sy * d, 1.8, 1.0, 1.4, trim, yaw=sx * 90)
+            window(b, sx * w / 2, sy * d, 1.7, 1.0, 1.4, trim, yaw=sx * 90)
+            window(b, sx * (hw - 0.03), sy * d, 1.7, 1.0, 1.4, trim, -sx * 90, DAY)
     if storeys == 2:
         window(b, 0, yd, 4.95, 1.1, 1.5, trim)
         b.box((w + 0.7, 1.3, 0.1), (0, fy - 0.83, 3.36), DECK)                  # balcony
@@ -465,7 +897,29 @@ def building(name, w, d, h, wall, trim, label, storeys=1, door="plain", proof=No
     b.box((0.7, 0.7, rise + 1.3), (w * 0.28, d * 0.2, h + (rise + 1.3) / 2), STONE)
     b.cyl(0.09, 0.09, 1.2, (-w * 0.3, d * 0.3, h + rise * 0.4 + 0.6), IRON, 8)
     b.cyl(0.14, 0.02, 0.12, (-w * 0.3, d * 0.3, h + rise * 0.4 + 1.25), IRON, 8)
-    b.obj(name)
+    FITTERS[name](room)
+    ob = b.obj(name)
+    # door leaves, hinged at the jambs: batwings swing both ways, plain doors stand open into the room
+    for sx, tag in ((-1, "L"), (1, "R")):
+        lb = B()
+        if door == "batwing":
+            lb.box((DW / 2 - 0.06, 0.035, 0.95), (-sx * (DW / 4 - 0.01), 0, 1.25), WOOD_D)
+            for z in (0.86, 1.25, 1.64):
+                lb.box((DW / 2 - 0.1, 0.045, 0.05), (-sx * (DW / 4 - 0.01), 0, z), trim)
+        else:
+            lb.box((DW / 2 - 0.02, 0.05, DH - 0.06), (-sx * (DW / 4), 0, DH / 2 + 0.01), WOOD_D)
+            for z in (0.7, 1.7):
+                lb.box((DW / 2 - 0.3, 0.07, 0.7), (-sx * (DW / 4), 0, z), trim)
+            lb.ball(0.035, (-sx * (DW / 2 - 0.12), -0.05, 1.1), BRASS, 1)
+        lb.obj(name + "Door" + tag, (sx * DW / 2, fy + 0.02, 0), ob)
+    # what the game needs to know: solid things, things to pick up, where the light is
+    H = round(fh, 3)
+    fw = w / 2 - DW / 2
+    walls = [[0, d / 2 - 0.1, w + 0.4, 0.4, H], [-(w / 2 - 0.05), 0, 0.4, d + 0.4, H], [w / 2 - 0.05, 0, 0.4, d + 0.4, H],
+             [-(DW / 2 + fw / 2) - 0.1, fy, fw + 0.2, 0.45, H], [DW / 2 + fw / 2 + 0.1, fy, fw + 0.2, 0.45, H]]
+    META[name] = {"w": w, "d": d, "h": fh, "ceil": CEIL, "door": DW, "batwing": door == "batwing",
+                  "walls": [[round(v, 3) for v in c] for c in walls], "solids": room.col, "loot": room.loot, "lamps": room.lamps}
+
 
 def church():
     b = B()
@@ -862,12 +1316,12 @@ def people():
     b.obj("ApronSkirt")
 
 
-building("Saloon", 11, 9, 6.6, W_RED, TRIM_L, "SALOON", 2, "batwing", stepped=True)
-building("Store", 9, 8, 4.2, W_CREAM, TRIM_D, "GENERAL STORE", proof=SHINGLE)
-building("Marshal", 8, 7, 4.2, W_GREY, TRIM_D, "MARSHAL")
-building("Bank", 9, 8, 6.2, W_GREEN, TRIM_L, "BANK", 2, stepped=True)
-building("Gunsmith", 10, 8, 4.4, W_BROWN, TRIM_D, "GUNSMITH", proof=SHINGLE)
-building("Hotel", 10, 9, 6.6, W_CREAM, TRIM_D, "HOTEL", 2)
+building("Saloon", 11, 9, 6.6, W_RED, TRIM_L, "SALOON", 2, "batwing", stepped=True, inside=IN_SALOON)
+building("Store", 9, 8, 4.2, W_CREAM, TRIM_D, "GENERAL STORE", proof=SHINGLE, inside=IN_STORE)
+building("Marshal", 8, 7, 4.2, W_GREY, TRIM_D, "MARSHAL", inside=IN_MARSHAL)
+building("Bank", 9, 8, 6.2, W_GREEN, TRIM_L, "BANK", 2, stepped=True, inside=IN_BANK)
+building("Gunsmith", 10, 8, 4.4, W_BROWN, TRIM_D, "GUNSMITH", proof=SHINGLE, inside=IN_GUNSMITH)
+building("Hotel", 10, 9, 6.6, W_CREAM, TRIM_D, "HOTEL", 2, inside=IN_HOTEL)
 church()
 barn()
 wagon()
