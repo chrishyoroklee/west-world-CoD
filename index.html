@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dustfall</title>
+<meta name="claude:search" content="Dustfall is a first-person 3D western shooter set in a frontier theme-park town where the android townsfolk have gone off script. You play the marshal holding the main street with a revolver, lever rifle and coach gun against waves of android gunhands, walking in and out of the saloon, bank and stores, with a western guitar score and a leaderboard of best bounties. Golden-hour desert, weathered wooden storefronts, a church and windmill, built in Blender. Also: wave survival FPS, sci-fi western, robot cowboy shootout.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Barlow+Condensed:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: full-bleed 3D canvas; a sparse HUD in the corners; title and result cards sit lower-left over the live town */
+  color-scheme: dark;
+  --ink: #120e0b;
+  --bone: #efe6d6;
+  --dust: #b9a78e;
+  --lamp: #e0a558;
+  --blood: #c8432f;
+  --font-display: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-body: "Barlow Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--ink); color: var(--bone); font-family: var(--font-body); overflow: hidden; user-select: none; -webkit-user-select: none; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+body[data-state="play"] #game { cursor: crosshair; }
+body.drag[data-state="play"] #game { cursor: grab; }
+
+.hud { position: fixed; pointer-events: none; opacity: 0; transition: opacity .4s; font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px rgba(0,0,0,.85); }
+body[data-state="play"] .hud, body[data-state="pause"] .hud { opacity: 1; }
+.label { font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--dust); }
+#tl { top: 22px; left: 26px; display: flex; gap: 30px; }
+#tl b, #tr b { display: block; font: 500 26px/1.1 var(--font-body); color: var(--bone); letter-spacing: .04em; }
+#tr { top: 22px; right: 26px; text-align: right; }
+#feed { margin-top: 10px; font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: var(--bone); opacity: .85; display: flex; flex-direction: column; gap: 3px; max-width: 300px; margin-left: auto; }
+#bl { left: 26px; bottom: 24px; width: min(220px, 40vw); }
+#hp { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+#hpbar { flex: 1; height: 3px; background: rgba(239,230,214,.25); }
+#hpfill { height: 100%; width: 100%; background: var(--bone); transition: width .2s; }
+#hp.low #hpfill { background: var(--blood); }
+#hpnum { font: 500 20px/1 var(--font-body); min-width: 2.4ch; text-align: right; }
+#br { right: 26px; bottom: 24px; text-align: right; }
+#ammorow { display: flex; gap: 12px; justify-content: flex-end; align-items: flex-end; margin-top: 8px; }
+#reserve { font-variant-numeric: tabular-nums; font-size: 15px; opacity: .75; line-height: 20px; }
+#ammo { display: flex; gap: 5px; justify-content: flex-end; }
+#ammo[data-gun="shotgun"] i { width: 11px; height: 24px; border-radius: 2px; background: linear-gradient(#b8432c 62%, #d9b36a 62%); }
+#slots { display: flex; gap: 5px; justify-content: flex-end; margin-bottom: 7px; }
+#slots b { font-weight: 500; font-size: 11px; width: 17px; height: 17px; line-height: 17px; text-align: center; border-radius: 3px; outline: 1px solid rgba(239,230,214,.3); outline-offset: -1px; opacity: .55; }
+#slots b.on { background: rgba(239,230,214,.9); color: #1c140d; opacity: 1; outline: none; }
+#slots b.dry { text-decoration: line-through; opacity: .3; }
+#ammo i { width: 7px; height: 20px; border-radius: 3.5px 3.5px 1px 1px; background: linear-gradient(#d9b36a, #9a7436); box-shadow: 0 1px 2px rgba(0,0,0,.6); }
+#ammo i.spent { background: none; box-shadow: none; outline: 1px solid rgba(239,230,214,.35); outline-offset: -1px; }
+#cross { top: 50%; left: 50%; width: 0; height: 0; --gap: 14px; }
+#cross i { position: absolute; background: rgba(239,230,214,.9); box-shadow: 0 0 2px rgba(0,0,0,.9); }
+#cross i:nth-child(1), #cross i:nth-child(2) { width: 2px; height: 9px; left: -1px; }
+#cross i:nth-child(3), #cross i:nth-child(4) { width: 9px; height: 2px; top: -1px; }
+#cross i:nth-child(1) { bottom: var(--gap); } #cross i:nth-child(2) { top: var(--gap); }
+#cross i:nth-child(3) { right: var(--gap); } #cross i:nth-child(4) { left: var(--gap); }
+#cross i:nth-child(5) { width: 2px; height: 2px; left: -1px; top: -1px; border-radius: 50%; opacity: .7; }
+#hitmarker { position: fixed; top: 50%; left: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: 0; pointer-events: none;
+  background: linear-gradient(45deg, transparent 46%, var(--bone) 46% 54%, transparent 54%), linear-gradient(-45deg, transparent 46%, var(--bone) 46% 54%, transparent 54%);
+  -webkit-mask: radial-gradient(circle, transparent 5px, #000 6px); mask: radial-gradient(circle, transparent 5px, #000 6px); }
+#hitmarker.show { opacity: .9; }
+#hitmarker.head { background: linear-gradient(45deg, transparent 44%, var(--blood) 44% 56%, transparent 56%), linear-gradient(-45deg, transparent 44%, var(--blood) 44% 56%, transparent 56%); }
+#dmgdir { position: fixed; top: 50%; left: 50%; width: 260px; height: 260px; margin: -130px 0 0 -130px; pointer-events: none; opacity: 0; transition: opacity .25s; }
+#dmgdir::before { content: ""; position: absolute; left: 50%; top: 0; width: 90px; height: 16px; margin-left: -45px; border-radius: 50%; background: radial-gradient(ellipse at 50% 100%, rgba(200,67,47,.95), transparent 70%); }
+#dmgdir.show { opacity: 1; }
+#banner { position: fixed; top: 17%; left: 0; right: 0; text-align: center; pointer-events: none; opacity: 0; transition: opacity .8s; text-shadow: 0 2px 14px rgba(0,0,0,.9); }
+#banner.show { opacity: 1; }
+body:not([data-state="play"]) #banner { opacity: 0; }
+#banner-title { font: 500 clamp(30px, 5vw, 52px)/1 var(--font-display); letter-spacing: .3em; text-transform: uppercase; padding-left: .3em; }
+#banner-sub { margin-top: 12px; font-size: 15px; letter-spacing: .24em; text-transform: uppercase; color: var(--dust); }
+
+.card { position: fixed; left: clamp(16px, 6vw, 84px); bottom: clamp(16px, 9vh, 90px); width: min(470px, calc(100% - 32px)); max-height: calc(100% - 32px); overflow: auto;
+  padding: 30px 32px; background: rgba(18,14,11,.72); border-top: 1px solid rgba(239,230,214,.35); backdrop-filter: blur(8px); display: none; flex-direction: column; gap: 18px; user-select: text; }
+body[data-state="menu"] #menu, body[data-state="pause"] #paused, body[data-state="over"] #over { display: flex; }
+h1 { font: 500 clamp(40px, 8vw, 68px)/1 var(--font-display); letter-spacing: .22em; text-transform: uppercase; text-wrap: balance; }
+h2 { font: 500 34px/1.05 var(--font-display); letter-spacing: .08em; text-wrap: balance; }
+p { font: 400 18px/1.45 var(--font-body); color: var(--bone); max-width: 48ch; }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 5px 18px; font-size: 16px; }
+dt { color: var(--lamp); font-weight: 500; letter-spacing: .06em; }
+dd { color: var(--dust); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stats b { display: block; font: 500 26px/1.1 var(--font-body); font-variant-numeric: tabular-nums; }
+.big { font: 500 58px/1 var(--font-display); font-variant-numeric: tabular-nums lining-nums; }
+.row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+button { font: 500 17px/1 var(--font-body); letter-spacing: .2em; text-transform: uppercase; color: var(--ink); background: var(--bone); border: 0; padding: 15px 24px; cursor: pointer; }
+button:hover { background: var(--lamp); }
+button:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; }
+button:disabled { opacity: .55; cursor: progress; }
+button.ghost { background: none; color: var(--dust); padding: 8px 0; font-size: 14px; letter-spacing: .18em; border-bottom: 1px solid rgba(239,230,214,.3); }
+button.ghost:hover { background: none; color: var(--bone); border-bottom-color: var(--lamp); }
+.note { font-size: 15px; color: var(--dust); }
+.tabs { display: flex; gap: 22px; border-bottom: 1px solid rgba(239,230,214,.18); }
+.tabs button { background: none; color: var(--dust); padding: 0 0 9px; font-size: 14px; letter-spacing: .22em; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button:hover { background: none; color: var(--bone); }
+.tabs button[aria-selected="true"] { color: var(--bone); border-bottom-color: var(--lamp); }
+.panel { display: flex; flex-direction: column; gap: 18px; }
+.panel[hidden] { display: none; }
+.lb { list-style: none; padding: 0; display: flex; flex-direction: column; font-size: 17px; font-variant-numeric: tabular-nums; }
+.lb li { display: grid; grid-template-columns: 2.2ch minmax(0, 1fr) auto 8ch; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid rgba(239,230,214,.1); }
+.lb li:last-child { border-bottom: 0; }
+.lb .lb-rank { color: var(--dust); }
+.lb .lb-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb .lb-wave { color: var(--dust); font-size: 14px; letter-spacing: .08em; text-transform: uppercase; }
+.lb .lb-score { text-align: right; font-weight: 500; }
+.lb li.me .lb-name, .lb li.me .lb-score { color: var(--lamp); }
+.lb li.gap { border-top: 1px dashed rgba(239,230,214,.3); }
+.lb li.lb-empty { display: block; color: var(--dust); font-size: 16px; border: 0; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field input { font: 500 18px/1 var(--font-body); letter-spacing: .06em; color: var(--bone); background: rgba(239,230,214,.07); border: 1px solid rgba(239,230,214,.3); padding: 10px 12px; width: min(260px, 100%); user-select: text; -webkit-user-select: text; }
+.field input:focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; }
+.field input::placeholder { color: rgba(185,167,142,.6); }
+.agent-only { display: none; }
+body.agent .agent-only { display: block; }
+body.agent .human-only { display: none; }
+#agentbar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); max-width: min(760px, calc(100% - 520px)); text-align: center; font-size: 13px; letter-spacing: .08em; color: var(--bone); text-shadow: 0 1px 3px rgba(0,0,0,.9); pointer-events: none; opacity: 0; }
+body.agent[data-state="play"] #agentbar { opacity: .85; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body data-state="menu">
+<canvas id="game"></canvas>
+
+<div class="hud" id="tl">
+  <div><span class="label">Loop</span><b id="wave">01</b></div>
+  <div><span class="label">Units active</span><b id="left">0</b></div>
+</div>
+<div class="hud" id="tr"><span class="label">Bounty</span><b id="score">0</b><div id="feed"></div></div>
+<div class="hud" id="bl"><span class="label">Vitals</span><div id="hp"><div id="hpbar"><div id="hpfill"></div></div><span id="hpnum">100</span></div></div>
+<div class="hud" id="br"><div id="slots"><b>1</b><b>2</b><b>3</b></div><span class="label" id="gunname">.45 single action</span><div id="ammorow"><span id="reserve"></span><div id="ammo"></div></div></div>
+<div class="hud" id="cross"><i></i><i></i><i></i><i></i><i></i></div>
+<div id="hitmarker"></div>
+<div id="dmgdir"></div>
+<div id="agentbar" class="agent-only">Agent mode. Time moves only when you act. Click a target to turn and fire · right-click to look · W A S D move · J L turn · I K look up, down · Q sights · R reload · 1 2 3 guns · Space jump · C crouch · . wait</div>
+<div id="banner"><div id="banner-title"></div><div id="banner-sub"></div></div>
+
+<section class="card" id="menu">
+  <h1>Dustfall</h1>
+  <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="brief" aria-selected="true">Briefing</button><button type="button" role="tab" data-tab="ledger" aria-selected="false">Ledger</button></div>
+  <div class="panel" data-panel="brief">
+  <p>Mercy Flats runs on a script: the same sunrise, the same card game, the same gunfight at noon. This evening the townsfolk stopped reading their lines. They look like anyone you would meet on the boardwalk, they shoot like they mean it, and they know to keep their heads down. You are the marshal. Hold the street.</p>
+  <dl>
+    <dt>W A S D</dt><dd>Walk. Hold Shift to run</dd>
+    <dt>Space</dt><dd>Jump. You can get up on barrels and crates</dd>
+    <dt>C</dt><dd>Crouch behind cover; it also steadies your aim</dd>
+    <dt>Left mouse or F</dt><dd>Fire. Bullets take time to arrive and drop over distance</dd>
+    <dt>1 2 3 or wheel</dt><dd>Revolver, lever rifle, coach gun. Rifle rounds and shells are scarce</dd>
+    <dt>Right mouse or Q</dt><dd>Aim down the sights. From the hip the shot wanders</dd>
+    <dt>R</dt><dd>Reload, one round at a time</dd>
+    <dt>M</dt><dd>Music on or off</dd>
+    <dt>P / Esc</dt><dd>Pause, and let go of the mouse</dd>
+  </dl>
+  <p class="note">A round in the head or chest drops them; arms and legs only slow them down. They miss more when you keep moving, stay low, or put rounds past their ears. A rifle shoots through crates and barrels, theirs and yours. Every door on the street is open: there is tonic behind the bar, cartridges at the gunsmith and cash in the bank, restocked each loop, and they will follow you in. Needs a keyboard and mouse; sound on is better.</p>
+  </div>
+  <div class="panel" data-panel="ledger" hidden>
+    <p class="note" id="who"></p>
+    <label class="field"><span class="label">Name on the ledger</span><input id="handle" type="text" autocomplete="off" spellcheck="false" placeholder="Drifter"></label>
+    <div><span class="label" id="lb-title-menu">The ledger</span><ol class="lb" id="lb-menu"></ol></div>
+  </div>
+  <p class="note agent-only">Agent mode is on. The town stands still until you act: every key press or click runs it for a moment. Click on a target to turn to it and fire, right-click to look without firing. J and L turn, I and K look up and down, Q raises or lowers the sights, the full stop key waits. Runs in this mode are not posted to the ledger.</p>
+  <div class="row"><button id="start" disabled>Loading the town</button><button type="button" class="ghost" id="fs-menu">Full screen: on</button><span class="note" id="best"></span></div>
+</section>
+
+<section class="card" id="paused">
+  <h2>Holstered</h2>
+  <p>The street waits. Nothing moves until you do.</p>
+  <div class="row"><button id="resume">Back to the street</button><button type="button" class="ghost" id="fs-pause">Full screen: on</button></div>
+</section>
+
+<section class="card" id="over">
+  <h2>The street is theirs</h2>
+  <div><span class="label">Bounty collected</span><div class="big" id="final-score">0</div><span class="note" id="final-best"></span></div>
+  <div class="stats">
+    <div><span class="label">Loop</span><b id="final-wave">0</b></div>
+    <div><span class="label">Decommissioned</span><b id="final-kills">0</b></div>
+    <div><span class="label">Accuracy</span><b id="final-acc">0%</b></div>
+  </div>
+  <div><span class="label" id="lb-title-over">The ledger</span><ol class="lb" id="lb-over"></ol><p class="note" id="lb-note"></p></div>
+  <div class="row"><button id="again">Ride again</button></div>
+</section>
+
+<script type="module" src="game.js"></script>
+</body>
+</html>
