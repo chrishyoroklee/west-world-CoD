@@ -1,0 +1,20 @@
+{
+  "name": "dustfall",
+  "version": "0.4.0",
+  "description": "Dustfall: a sci-fi western first-person shooter that runs in the browser. three.js, Blender-generated assets, procedural audio.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "rig": "node scripts/fetch-rig.mjs",
+    "build": "node scripts/fetch-rig.mjs && esbuild src/game.js --bundle --minify --format=esm --loader:.glb=binary --outfile=dist/game.js",
+    "dev": "node scripts/fetch-rig.mjs && esbuild src/game.js --bundle --format=esm --loader:.glb=binary --outfile=dist/game.js --servedir=dist --serve=8080",
+    "assets": "python3 blender/build_assets.py"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

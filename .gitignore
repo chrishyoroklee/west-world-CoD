@@ -1,0 +1,7 @@
+node_modules/
+dist/game.js
+vendor/Xbot.glb
+build/tex/
+build/*.blend
+build/*.blend1
+.DS_Store
