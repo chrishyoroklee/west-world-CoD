@@ -1525,7 +1525,10 @@ function flashHitmarker(head) { const h = $('hitmarker'); h.classList.toggle('he
 function feed(text) { const d = document.createElement('div'); d.textContent = text; $('feed').prepend(d); setTimeout(() => d.remove(), 2800); while ($('feed').children.length > 4) $('feed').lastChild.remove(); }
 
 // ================================================================ flow and input
-let dragLook = false, dragging = false;
+let dragLook = false, dragging = false, lockFails = 0, lockTry = 0, mouseX = -1;
+let wantFull = (() => { try { return localStorage.getItem('dustfall.full') !== 'off'; } catch (e) { return true; } })();
+const isFull = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+const locked = () => document.pointerLockElement === canvas;
 function best() { try { return +localStorage.getItem('dustfall.best') || 0; } catch (e) { return 0; } }
 function saveBest(v) { try { localStorage.setItem('dustfall.best', String(v)); } catch (e) { /* storage unavailable */ } }
 function resetGame() {
@@ -1538,14 +1541,41 @@ function resetGame() {
   $('score').textContent = '0'; $('wave').textContent = '01'; $('feed').innerHTML = '';
   drawHealth(); drawAmmo();
 }
-function lock() {
-  if (dragLook) return;
-  try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => { if (state === 'play') useDragLook(); }); } catch (e) { useDragLook(); }
+// Full screen and mouse capture. Both may only be asked for from a click or a key press, and either can be refused.
+// While the mouse is captured the cursor cannot leave the game; a refusal is never taken as final, the next click asks again.
+function goFull() {
+  if (!wantFull || isFull()) return Promise.resolve();
+  const el = document.documentElement, f = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!f) return Promise.resolve();
+  try { return Promise.resolve(f.call(el, { navigationUI: 'hide' })).catch(() => {}); } catch (e) { return Promise.resolve(); }
 }
-function useDragLook() { dragLook = true; document.body.classList.add('drag'); feed('Mouse capture unavailable: hold the mouse button and drag to look, F to fire'); }
-function begin() { initAudio(); resetGame(); state = 'play'; document.body.dataset.state = 'play'; gun.visible = true; lock(); feed('1 revolver · 2 rifle · 3 shotgun'); }
-function resume() { initAudio(); state = 'play'; document.body.dataset.state = 'play'; lock(); }
-function pause() { if (state !== 'play') return; state = 'pause'; document.body.dataset.state = 'pause'; player.aiming = false; if (actx && actx.suspend) actx.suspend(); }
+function lockFailed(n) {
+  if (n !== lockTry || locked()) return; lockTry++; // one failure per attempt, however the browser reports it
+  if (state !== 'play' || dragLook) return;
+  if (++lockFails >= 2) useDragLook(); else feed('Click once to capture the mouse');
+}
+function lock() {
+  if (locked()) return;
+  const n = lockTry;
+  try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => lockFailed(n)); } catch (e) { lockFailed(n); }
+}
+function useDragLook() {
+  if (dragLook) return; dragLook = true; document.body.classList.add('drag');
+  feed(isFull() ? 'Mouse capture unavailable: move to look, push against the screen edge to keep turning' : 'Mouse capture unavailable: hold the mouse button and drag to look, F to fire');
+}
+function capture() { goFull().then(() => { if (state === 'play') lock(); }); }
+function drawFull() { for (const id of ['fs-menu', 'fs-pause']) { const b = $(id); if (b) { b.textContent = 'Full screen: ' + (wantFull ? 'on' : 'off'); b.setAttribute('aria-pressed', String(wantFull)); } } }
+function toggleFull() {
+  wantFull = !wantFull; try { localStorage.setItem('dustfall.full', wantFull ? 'on' : 'off'); } catch (e) { /* storage unavailable */ }
+  drawFull();
+  if (wantFull) goFull(); else if (isFull()) { try { const p = (document.exitFullscreen || document.webkitExitFullscreen).call(document); if (p && p.catch) p.catch(() => {}); } catch (e) { /* already out */ } }
+}
+function begin() { initAudio(); resetGame(); state = 'play'; document.body.dataset.state = 'play'; gun.visible = true; lockFails = 0; capture(); feed('1 revolver · 2 rifle · 3 shotgun'); }
+function resume() { initAudio(); state = 'play'; document.body.dataset.state = 'play'; capture(); }
+function pause() {
+  if (state !== 'play') return; state = 'pause'; document.body.dataset.state = 'pause'; player.aiming = false; if (actx && actx.suspend) actx.suspend();
+  if (locked()) { try { document.exitPointerLock(); } catch (e) { /* already free */ } } // hand the cursor back so the card can be clicked
+}
 function gameOver() {
   state = 'over'; document.body.dataset.state = 'over'; sting('over');
   if (document.pointerLockElement) document.exitPointerLock();
@@ -1559,12 +1589,19 @@ initBoard();
 $('start').addEventListener('click', begin);
 $('again').addEventListener('click', begin);
 $('resume').addEventListener('click', resume);
+for (const id of ['fs-menu', 'fs-pause']) if ($(id)) $(id).addEventListener('click', toggleFull);
+drawFull();
 let lockAt = 0;
-document.addEventListener('pointerlockchange', () => { lockAt = performance.now(); if (!document.pointerLockElement && state === 'play' && !dragLook) pause(); });
-document.addEventListener('pointerlockerror', () => { if (state === 'play' && !dragLook) useDragLook(); });
+document.addEventListener('pointerlockchange', () => {
+  lockAt = performance.now();
+  if (locked()) { lockFails = 0; lockTry++; if (dragLook) { dragLook = false; document.body.classList.remove('drag'); } }
+  else if (state === 'play' && !dragLook) pause();
+});
+document.addEventListener('pointerlockerror', () => lockFailed(lockTry));
 document.addEventListener('mousemove', (e) => {
+  mouseX = e.clientX;
   if (state !== 'play') return;
-  if (!(document.pointerLockElement === canvas || (dragLook && dragging))) return;
+  if (!(locked() || (dragLook && (dragging || isFull())))) return;
   if (performance.now() - lockAt < 160 || Math.abs(e.movementX) > 350 || Math.abs(e.movementY) > 350) return; // browsers report one wild jump as the pointer is captured
   const s = 0.0021 * Math.tan((camera.fov * Math.PI) / 360) / Math.tan((70 * Math.PI) / 360); // the same hand movement covers the same distance on screen at any zoom
   player.yaw -= e.movementX * s; player.pitch = clamp(player.pitch - e.movementY * s, -1.45, 1.45);
@@ -1573,8 +1610,18 @@ document.addEventListener('mousemove', (e) => {
 let rmb = false;
 canvas.addEventListener('mousedown', (e) => {
   if (state !== 'play') return;
-  if (e.button === 0) { dragging = true; if (!dragLook) fire(); } else if (e.button === 2) { rmb = true; player.aiming = true; }
+  if (!locked()) { // not captured: this click asks for it again rather than firing a round
+    if (performance.now() - lockAt > 1300) lock();
+    if (!dragLook) return;
+  }
+  if (e.button === 0) { dragging = true; if (!dragLook || isFull()) fire(); } else if (e.button === 2) { rmb = true; player.aiming = true; }
 });
+canvas.addEventListener('pointerdown', (e) => { if (dragLook && state === 'play') { try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ } } });
+// without capture the cursor stops at the edge of the screen: leaning on that edge keeps the view turning
+function edgeLook(dt) {
+  if (state !== 'play' || !dragLook || !isFull() || mouseX < 0) return;
+  player.yaw += (mouseX <= 2 ? 1 : mouseX >= window.innerWidth - 3 ? -1 : 0) * 2.4 * dt;
+}
 window.addEventListener('mouseup', (e) => { if (e.button === 0) dragging = false; else if (e.button === 2) { rmb = false; player.aiming = false; } });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); if (state === 'play' && !player.swap) switchTo((cur + (e.deltaY > 0 ? 1 : WEAPONS.length - 1)) % WEAPONS.length); }, { passive: false });
@@ -1608,7 +1655,7 @@ function frame(ts) {
   const raw = Math.min((ts - (lastTs || ts)) / 1000, 0.5), dt = Math.min(raw, 0.05); lastTs = ts;
   if (!window.__noscale && quality > 0 && document.hasFocus()) { slow = raw > 0.03 ? slow + raw : Math.max(0, slow - raw * 2); if (slow > 2.5) { slow = 0; lowerQuality(); } }
   if (!hold) sim(dt);
-  tickMusic(dt); updateAmbience(dt);
+  edgeLook(dt); tickMusic(dt); updateAmbience(dt);
   composer.render();
 }
 let hold = false;

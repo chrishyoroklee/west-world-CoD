@@ -88,6 +88,8 @@ button { font: 500 17px/1 var(--font-body); letter-spacing: .2em; text-transform
 button:hover { background: var(--lamp); }
 button:focus-visible { outline: 2px solid var(--lamp); outline-offset: 3px; }
 button:disabled { opacity: .55; cursor: progress; }
+button.ghost { background: none; color: var(--dust); padding: 8px 0; font-size: 14px; letter-spacing: .18em; border-bottom: 1px solid rgba(239,230,214,.3); }
+button.ghost:hover { background: none; color: var(--bone); border-bottom-color: var(--lamp); }
 .note { font-size: 15px; color: var(--dust); }
 .tabs { display: flex; gap: 22px; border-bottom: 1px solid rgba(239,230,214,.18); }
 .tabs button { background: none; color: var(--dust); padding: 0 0 9px; font-size: 14px; letter-spacing: .22em; border-bottom: 2px solid transparent; margin-bottom: -1px; }
@@ -141,7 +143,7 @@ button:disabled { opacity: .55; cursor: progress; }
     <dt>Right mouse or Q</dt><dd>Aim down the sights. From the hip the shot wanders</dd>
     <dt>R</dt><dd>Reload, one round at a time</dd>
     <dt>M</dt><dd>Music on or off</dd>
-    <dt>P / Esc</dt><dd>Pause</dd>
+    <dt>P / Esc</dt><dd>Pause, and let go of the mouse</dd>
   </dl>
   <p class="note">A round in the head or chest drops them; arms and legs only slow them down. They miss more when you keep moving, stay low, or put rounds past their ears. A rifle shoots through crates and barrels, theirs and yours. Every door on the street is open: there is tonic behind the bar, cartridges at the gunsmith and cash in the bank, restocked each loop, and they will follow you in. Needs a keyboard and mouse; sound on is better.</p>
   </div>
@@ -150,13 +152,13 @@ button:disabled { opacity: .55; cursor: progress; }
     <label class="field"><span class="label">Name on the ledger</span><input id="handle" type="text" autocomplete="off" spellcheck="false" placeholder="Drifter"></label>
     <div><span class="label" id="lb-title-menu">The ledger</span><ol class="lb" id="lb-menu"></ol></div>
   </div>
-  <div class="row"><button id="start" disabled>Loading the town</button><span class="note" id="best"></span></div>
+  <div class="row"><button id="start" disabled>Loading the town</button><button type="button" class="ghost" id="fs-menu">Full screen: on</button><span class="note" id="best"></span></div>
 </section>
 
 <section class="card" id="paused">
   <h2>Holstered</h2>
   <p>The street waits. Nothing moves until you do.</p>
-  <div class="row"><button id="resume">Back to the street</button></div>
+  <div class="row"><button id="resume">Back to the street</button><button type="button" class="ghost" id="fs-pause">Full screen: on</button></div>
 </section>
 
 <section class="card" id="over">
